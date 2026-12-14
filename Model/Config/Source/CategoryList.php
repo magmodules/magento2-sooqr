@@ -3,6 +3,7 @@
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
  */
+declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Config\Source;
 
@@ -16,21 +17,9 @@ use Magento\Framework\Data\OptionSourceInterface;
  */
 class CategoryList implements OptionSourceInterface
 {
-
-    /**
-     * @var CollectionFactory
-     */
-    private $categoryCollectionFactory;
-
-    /**
-     * CategoryList constructor.
-     *
-     * @param CollectionFactory $categoryCollectionFactory
-     */
     public function __construct(
-        CollectionFactory $categoryCollectionFactory
+        private readonly CollectionFactory $categoryCollectionFactory
     ) {
-        $this->categoryCollectionFactory = $categoryCollectionFactory;
     }
 
     /**

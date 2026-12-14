@@ -16,7 +16,6 @@ use Magmodules\Sooqr\Api\ProductData\RepositoryInterface as ProductDataRepositor
  */
 class ParentAttributes implements OptionSourceInterface
 {
-
     /**
      * @var array
      */
@@ -30,26 +29,10 @@ class ParentAttributes implements OptionSourceInterface
         'image'
     ];
 
-    /**
-     * @var Http
-     */
-    private $request;
-    /**
-     * @var ProductDataRepository
-     */
-    private $productDataRepository;
-
-    /**
-     * ParentAttributes constructor.
-     * @param Http $request
-     * @param ProductDataRepository $productDataRepository
-     */
     public function __construct(
-        Http $request,
-        ProductDataRepository $productDataRepository
+        private readonly Http $request,
+        private readonly ProductDataRepository $productDataRepository
     ) {
-        $this->request = $request;
-        $this->productDataRepository = $productDataRepository;
     }
 
     /**

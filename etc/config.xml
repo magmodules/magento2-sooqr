@@ -11,11 +11,7 @@
         <sooqr_general>
             <general>
                 <enable>1</enable>
-                <version>v2.5.2</version>
             </general>
-            <credentials>
-                <environment>production</environment>
-            </credentials>
         </sooqr_general>
         <sooqr_data>
             <general>
@@ -30,8 +26,7 @@
                 <description_attribute>description</description_attribute>
                 <brand_attribute>manufacturer</brand_attribute>
                 <image_source>image</image_source>
-                <image_resize>0</image_resize>
-                <add_reviews>0</add_reviews>
+                <add_rating_summary>0</add_rating_summary>
             </product_data>
             <product_types>
                 <configurable>simple</configurable>
@@ -40,8 +35,8 @@
                 <configurable_use_parent_attributes>description</configurable_use_parent_attributes>
                 <configurable_use_non_visible_fallback>1</configurable_use_non_visible_fallback>
                 <configurable_super_attributes>0</configurable_super_attributes>
-                <bundle>parent</bundle>
-                <grouped>parent</grouped>
+                <bundle_use>both</bundle_use>
+                <grouped_use>both</grouped_use>
                 <grouped_price_logic/>
             </product_types>
             <product_filter>
@@ -53,6 +48,7 @@
         <sooqr_search>
             <frontend>
                 <advanced_version>4</advanced_version>
+                <require_form_key>1</require_form_key>
             </frontend>
         </sooqr_search>
     </default>

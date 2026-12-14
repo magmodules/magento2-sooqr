@@ -7,17 +7,13 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\ProductData\AttributeCollector\Data;
 
-use Exception;
-use Magento\Catalog\Api\Data\ProductInterface;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\EntityManager\MetadataPool;
 use Magento\Framework\UrlInterface;
-use Magento\Store\Model\StoreManagerInterface;
+use Magento\Store\Api\Data\StoreInterface;
 
 /**
  * Service class for attribute data
  */
-class AttributeMapper
+class AttributeMapper extends AbstractDataCollector
 {
 
     /**
@@ -54,119 +50,35 @@ class AttributeMapper
         'entity_type_code'
     ];
 
-    /**
-     * Array of attributes to fetch
-     *
-     * @var array[]
-     */
-    private $map = [];
+    private array $map = [];
+    private StoreInterface $store;
+    private string $entityTypeCode;
+    private int $storeId = 0;
+    private array $entityIds;
+    private array $result = [];
+    private array $attrOptions = [];
 
-    /**
-     * @var ResourceConnection
-     */
-    private $resource;
-
-    /**
-     * Type code for entities like products, customers, etc.
-     * Allowed parameters is eav_entity_type from eav_entity_type table
-     *
-     * @var string
-     */
-    private $entityTypeCode;
-
-    /**
-     * Store ID
-     *
-     * @var int|array
-     */
-    private $storeId;
-
-    /**
-     * ID's connected to attribute values
-     *
-     * @var array[]
-     */
-    private $entityIds;
-
-    /**
-     * Array of attribute values grouped by store and entity ID's
-     *
-     * @var array[]
-     */
-    private $result = [];
-
-    /**
-     * @var array[]
-     */
-    private $attrOptions = [];
-
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-
-    /**
-     * @var ?string
-     */
-    private $mediaUrl = null;
-    /**
-     * @var string
-     */
-    private $linkField;
-
-    /**
-     * AttributeMapper constructor.
-     *
-     * @param ResourceConnection $resource
-     * @param StoreManagerInterface $storeManager
-     * @param MetadataPool $metadataPool
-     * @throws Exception
-     */
-    public function __construct(
-        ResourceConnection $resource,
-        StoreManagerInterface $storeManager,
-        MetadataPool $metadataPool
-    ) {
-        $this->resource = $resource;
-        $this->storeManager = $storeManager;
-        $this->linkField = $metadataPool->getMetadata(ProductInterface::class)->getLinkField();
-    }
-
-    /**
-     * Get attribute value for specified set
-     *
-     * @param array[] $entityIds ID's of entities which attribute values should be fetched
-     * @param array[] $map array of attribute codes
-     * @param string $entityTypeCode allowed parameters is entity_type_code from eav_entity_type table
-     * @param int $storeId fetch attributes for specific store
-     *
-     * @return array[] has form like [%attribute_code%][%entity_id%][%store_id%]
-     */
     public function execute(
-        array $entityIds = [],
+        array $entityIds,
+        StoreInterface $store,
         array $map = [],
-        string $entityTypeCode = '',
-        int $storeId = 0
+        string $entityTypeCode = ''
     ): array {
         $this->result = [];
-        $this->attrOptions = $this->collectAttributeOptions($storeId);
-        $this->setData('map', $map);
-        $this->setData('entity_ids', $entityIds);
-        $this->setData('entity_type_code', $entityTypeCode);
-        $this->setData('store_id', $storeId);
+        $this->storeId = (int)$store->getId();
+        $this->store = $store;
+        $this->attrOptions = $this->collectAttributeOptions();
+        $this->map = $map;
+        $this->entityIds = $entityIds;
+        $this->entityTypeCode  = $entityTypeCode;
+
         $attributes = $this->getAttributes();
         $this->collectAttributeValues($attributes);
         $this->collectExtraData();
         return $this->result;
     }
 
-    /**
-     * Attribute options collector
-     *
-     * @param int $storeId
-     * @return array
-     */
-    private function collectAttributeOptions(int $storeId = 0): array
+    private function collectAttributeOptions(): array
     {
         $attrOptions = [];
 
@@ -185,7 +97,7 @@ class AttributeMapper
                 ]
             )->where(
                 'store_id IN (?)',
-                [0, $storeId]
+                [0, $this->storeId]
             )->order(
                 'store_id ASC'
             );
@@ -196,31 +108,6 @@ class AttributeMapper
         }
 
         return $attrOptions;
-    }
-
-    /**
-     * @param string $type
-     * @param mixed $data
-     */
-    public function setData($type, $data): void
-    {
-        if (!$data) {
-            return;
-        }
-        switch ($type) {
-            case 'store_id':
-                $this->storeId = [0, $data];
-                break;
-            case 'entity_ids':
-                $this->entityIds = $data;
-                break;
-            case 'map':
-                $this->map = $data;
-                break;
-            case 'entity_type_code':
-                $this->entityTypeCode = $data;
-                break;
-        }
     }
 
     /**
@@ -257,6 +144,10 @@ class AttributeMapper
      */
     private function collectAttributeValues(array $attributes): void
     {
+        if ($attributes === []) {
+            return;
+        }
+
         $tablesNonStatic = [];
         $attributeIdsNonStatic = [];
         $attributeStaticCode = array_unique(['entity_id', 'type_id', $this->linkField]);
@@ -269,14 +160,16 @@ class AttributeMapper
             }
             $relations[$attribute['attribute_id']] = $attribute['attribute_code'];
             if ($attribute['backend_type'] != 'static') {
-                $tablesNonStatic[] = $attribute['entity_table'] . '_' . $attribute['backend_type'];
-                $attributeIdsNonStatic[] = $attribute['attribute_id'];
+                $table = $attribute['entity_table'] . '_' . $attribute['backend_type'];
+                $tablesNonStatic[] = $table;
+                $attributeIdsNonStatic[$table][] = $attribute['attribute_id'];
             } else {
                 $attributeStaticCode[] = $attribute['attribute_code'];
             }
         }
         $tablesNonStatic = array_unique($tablesNonStatic);
-        $entityTable = reset($attributes)['entity_table'];
+        $first = reset($attributes);
+        $entityTable = $first['entity_table'];
 
         foreach ($tablesNonStatic as $table) {
             $fields = ['attribute_id', 'store_id', 'value', 'entity_id' => $this->linkField];
@@ -290,36 +183,26 @@ class AttributeMapper
                     $this->entityIds
                 )->where(
                     'attribute_id in (?)',
-                    $attributeIdsNonStatic
+                    $attributeIdsNonStatic[$table]
                 )->where(
                     'store_id in (?)',
-                    $this->storeId
+                    [0, $this->storeId]
                 );
 
             $result = $this->resource->getConnection()->fetchAll($select);
             foreach ($result as $item) {
                 if (array_key_exists($item['attribute_id'], $this->attrOptions)) {
-                    $attrValues = explode(',', (string)$item['value']);
-                    $item['value'] = [];
-                    foreach ($attrValues as $attrValue) {
-                        $attributeId = (string)$item['attribute_id'];
-                        try {
-                            $item['value'][] = $this->attrOptions[$attributeId][$attrValue];
-                        } catch (Exception $exception) {
-                            continue;
-                        }
-                    }
-                    $item['value'] = implode(',', $item['value']);
+                    $item['value'] = $this->resolveOptionValue($item);
                 }
                 if (isset($this->result[$relations[$item['attribute_id']]][$item['entity_id']])
                     && $item['store_id'] == 0) {
                     continue;
                 }
                 if (in_array($item['attribute_id'], $withUrl)) {
-                    $item['value'] = $this->getMediaUrl('catalog/product' . $item['value']);
+                    $item['value'] = $this->getMediaUrl($this->store, $item['value']);
                 }
                 $this->result[$relations[$item['attribute_id']]][$item['entity_id']] =
-                    str_replace(["\r", "\n"], '', (string)$item['value']);
+                    $this->flattenLineBreaks((string)$item['value']);
             }
         }
 
@@ -344,23 +227,26 @@ class AttributeMapper
     }
 
     /**
-     * @param string $path
+     * Keep a value on one line without gluing the words on either side of a break together.
+     *
+     * Removing the breaks outright turned "</li>\n<li>" and "end.\nNext" into "frameShips" and
+     * "end.Next" wherever the markup itself did not separate the two, as in Page Builder's
+     * encoded "HTML Code" element or a plain-text attribute.
+     *
+     * @param string $value
      * @return string
      */
-    private function getMediaUrl(string $path): string
+    private function flattenLineBreaks(string $value): string
     {
-        if ($this->mediaUrl == null) {
-            try {
-                $this->mediaUrl = $this->storeManager->getStore()
-                    ->getBaseUrl(UrlInterface::URL_TYPE_MEDIA);
-            } catch (Exception $exception) {
-                $this->mediaUrl = '';
-            }
+        if (!str_contains($value, "\n") && !str_contains($value, "\r")) {
+            return $value;
         }
-        return $this->mediaUrl . $path;
+
+        // Trimmed, because a break at either end separates nothing: "Nike\n" is "Nike".
+        return trim(preg_replace('/[ \t]*(?:\r\n|\r|\n)[ \t\r\n]*/', ' ', $value) ?? $value);
     }
 
-    private function adjustTaxClassLabels()
+    private function adjustTaxClassLabels(): void
     {
         if (!array_key_exists('tax_class_id', $this->result)) {
             return;
@@ -377,9 +263,37 @@ class AttributeMapper
     }
 
     /**
+     * Resolve option label(s) for an EAV attribute value.
+     * Fast path for single-value attributes (no explode/implode overhead).
+     *
+     * @param array $item Row with 'attribute_id' and 'value' keys.
+     * @return string Resolved label(s), comma-separated for multi-select.
+     */
+    private function resolveOptionValue(array $item): string
+    {
+        $itemValue = (string)$item['value'];
+        $attributeId = (string)$item['attribute_id'];
+
+        if (strpos($itemValue, ',') === false) {
+            return isset($this->attrOptions[$attributeId][$itemValue])
+                ? $this->attrOptions[$attributeId][$itemValue]
+                : $itemValue;
+        }
+
+        $resolved = [];
+        foreach (array_filter(explode(',', $itemValue)) as $attrValue) {
+            if (isset($this->attrOptions[$attributeId][$attrValue])) {
+                $resolved[] = $this->attrOptions[$attributeId][$attrValue];
+            }
+        }
+
+        return implode(',', $resolved);
+    }
+
+    /**
      * Collect data not related to attributes
      */
-    private function collectExtraData()
+    private function collectExtraData(): void
     {
         $fields = array_unique([$this->linkField, 'type_id', 'created_at', 'updated_at', 'entity_id']);
         $select = $this->resource->getConnection()->select()
@@ -391,46 +305,19 @@ class AttributeMapper
                 $this->entityIds
             );
 
+        // The link field is resolved once per collector and is a column name by then; reading it
+        // into a local says so, and null as an array offset is a fatal on PHP 8.5.
+        $linkField = (string)$this->linkField;
+
         $items = $this->resource->getConnection()->fetchAll($select);
         foreach ($items as $item) {
+            if (!isset($item[$linkField])) {
+                continue;
+            }
+
             foreach ($fields as $field) {
-                $this->result[$field][$item[$this->linkField]] = $item[$field];
+                $this->result[$field][$item[$linkField]] = $item[$field];
             }
         }
-    }
-
-    /**
-     * @param string $type
-     */
-    public function resetData($type = 'all'): void
-    {
-        if ($type == 'all') {
-            unset($this->entityIds);
-            unset($this->map);
-            unset($this->entityTypeCode);
-            unset($this->storeId);
-        }
-        switch ($type) {
-            case 'store_id':
-                unset($this->storeId);
-                break;
-            case 'entity_ids':
-                unset($this->entityIds);
-                break;
-            case 'map':
-                unset($this->map);
-                break;
-            case 'entity_type_code':
-                unset($this->entityTypeCode);
-                break;
-        }
-    }
-
-    /**
-     * @return array
-     */
-    public function getRequiredParameters(): array
-    {
-        return self::REQUIRE;
     }
 }

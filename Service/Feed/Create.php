@@ -7,109 +7,150 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\Feed;
 
-use Exception;
 use Magento\Framework\Filesystem\Io\File;
-use SimpleXMLElement;
+use XMLWriter;
 
 /**
- * Feed creator service
+ * Writes the Sooqr feed one item at a time.
+ *
+ * The file is streamed with XMLWriter, so a run holds one batch of products in memory instead of the
+ * whole catalog and a second copy of it as a document.
  */
 class Create
 {
+    private const NAMESPACE_PREFIX = 'sqr';
     private const NAMESPACE_URL = 'http://base.sooqr.com/ns/1.0';
     private const DEFAULT_ENCODING = 'UTF-8';
-    private const EMPTY_NAMESPACE = ['node'];
-
-    private bool $categoryNode = false;
-
-    private File $file;
 
     /**
-     * Create constructor.
-     * @param File $file
+     * How many items to write between progress reports. Reporting every item would turn a catalog
+     * run into as many cache writes as there are products.
      */
-    public function __construct(File $file)
-    {
-        $this->file = $file;
+    private const PROGRESS_INTERVAL = 100;
+
+    public function __construct(
+        private readonly File $file,
+        private readonly Sanitizer $sanitizer
+    ) {
     }
 
     /**
-     * Initialize the base XML structure.
+     * Write the feed and return the number of items in it.
      *
-     * @return SimpleXMLElement The initialized XML object.
-     * @throws Exception
-     */
-    private function initializeXml(): SimpleXMLElement
-    {
-        return new SimpleXMLElement(
-            sprintf(
-                '<?xml version="1.0" encoding="%s"?><rss xmlns:sqr="%s" version="2.0" encoding="%s"></rss>',
-                self::DEFAULT_ENCODING,
-                self::NAMESPACE_URL,
-                self::DEFAULT_ENCODING
-            )
-        );
-    }
-
-    /**
-     * Generate and save the XML feed.
-     *
-     * @param array $feed
-     * @param int $storeId
+     * @param array<string, mixed> $config The header of the feed
+     * @param iterable<array<string, mixed>> $items Products, followed by whatever else the feed carries
      * @param string $path
-     * @throws Exception
+     * @param callable|null $onProgress Called with the running count, so the admin can show progress
+     * @return int
      */
-    public function execute(array $feed, int $storeId, string $path): void
+    public function execute(array $config, iterable $items, string $path, ?callable $onProgress = null): int
     {
-        $xml = $this->initializeXml();
-        $this->arrayToXml(['config' => $feed['config']], $xml);
-        $this->arrayToXml(['product' => $feed['products']], $xml, self::NAMESPACE_URL);
-
-        // Save XML to file
         $fileInfo = $this->file->getPathInfo($path);
         $this->file->mkdir($fileInfo['dirname']);
-        $this->file->write($path, $xml->asXML());
-    }
 
-    /**
-     * Recursively convert array to XML.
-     *
-     * @param array $data
-     * @param SimpleXMLElement $xml
-     * @param string|null $namespace
-     */
-    private function arrayToXml(array $data, SimpleXMLElement $xml, ?string $namespace = null): void
-    {
-        foreach ($data as $key => $value) {
-            if (strpos((string)$key, "sqr:category") === 0) {
-                $this->categoryNode = true;
-            }
+        $writer = new XMLWriter();
+        $writer->openUri($path);
+        $writer->startDocument('1.0', self::DEFAULT_ENCODING);
+        $writer->startElement('rss');
+        $writer->writeAttributeNs('xmlns', self::NAMESPACE_PREFIX, null, self::NAMESPACE_URL);
+        $writer->writeAttribute('version', '2.0');
+        $writer->writeAttribute('encoding', self::DEFAULT_ENCODING);
 
-            if (is_numeric($key)) {
-                $key = $this->categoryNode  ? 'node' : 'item';
-            }
+        $writer->startElement('config');
+        foreach ($config as $key => $value) {
+            $this->writeValue($writer, (string)$key, $value);
+        }
+        $writer->endElement();
 
-            if (is_array($value)) {
-                $subNode = $xml->addChild($key);
-                $this->arrayToXml($value, $subNode, $this->getNameSpace($key, $namespace));
-            } else {
-                $value = htmlspecialchars((string)$value, ENT_XML1, 'UTF-8');
-                $xml->addChild($key,$value,$this->getNameSpace($key, $namespace));
-            }
+        $count = 0;
+        $writer->startElement('product');
+        foreach ($items as $item) {
+            $this->writeItem($writer, $item);
+            $count++;
 
-            if (strpos((string)$key, "sqr:category") === 0) {
-                $this->categoryNode = false;
+            if ($count % self::PROGRESS_INTERVAL === 0) {
+                // Hand the finished items to the file, so memory stays flat over a long run.
+                $writer->flush();
+                if ($onProgress !== null) {
+                    $onProgress($count);
+                }
             }
         }
+        $writer->endElement();
+
+        $writer->endElement();
+        $writer->endDocument();
+        $writer->flush();
+
+        if ($onProgress !== null) {
+            $onProgress($count);
+        }
+
+        return $count;
     }
 
     /**
-     * @param $key
-     * @param $namespace
-     * @return mixed|null
+     * @param XMLWriter $writer
+     * @param array<string, mixed> $item
+     * @return void
      */
-    private function getNameSpace($key, $namespace): ?string
+    private function writeItem(XMLWriter $writer, array $item): void
     {
-        return !in_array($key, self::EMPTY_NAMESPACE) ? $namespace : null;
+        $writer->startElement('item');
+        foreach ($item as $key => $value) {
+            if (is_array($value)) {
+                $this->writeList($writer, (string)$key, $value);
+                continue;
+            }
+
+            $this->writeValue($writer, $this->qualify((string)$key), $value);
+        }
+        $writer->endElement();
+    }
+
+    /**
+     * A list is written the way Sooqr reads its category levels: the field without the namespace,
+     * with one node per value.
+     *
+     * @param XMLWriter $writer
+     * @param string $key
+     * @param array<int|string, mixed> $values
+     * @return void
+     */
+    private function writeList(XMLWriter $writer, string $key, array $values): void
+    {
+        $prefix = self::NAMESPACE_PREFIX . ':';
+        $writer->startElement(str_starts_with($key, $prefix) ? substr($key, strlen($prefix)) : $key);
+        foreach ($values as $value) {
+            $this->writeValue($writer, 'node', $value);
+        }
+        $writer->endElement();
+    }
+
+    /**
+     * @param XMLWriter $writer
+     * @param string $name
+     * @param mixed $value
+     * @return void
+     */
+    private function writeValue(XMLWriter $writer, string $name, $value): void
+    {
+        $writer->startElement($name);
+        if ($value !== null && $value !== '' && is_scalar($value)) {
+            // XMLWriter::text() escapes the reserved characters itself.
+            $writer->text($this->sanitizer->text(is_bool($value) ? (int)$value : $value));
+        }
+        $writer->endElement();
+    }
+
+    /**
+     * Every field of an item lives in the Sooqr namespace, also the ones a caller names without it.
+     *
+     * @param string $key
+     * @return string
+     */
+    private function qualify(string $key): string
+    {
+        return str_contains($key, ':') ? $key : self::NAMESPACE_PREFIX . ':' . $key;
     }
 }

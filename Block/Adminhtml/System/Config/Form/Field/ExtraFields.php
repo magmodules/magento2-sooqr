@@ -19,7 +19,6 @@ use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
  */
 class ExtraFields extends AbstractFieldArray
 {
-
     public const OPTION_PATTERN = 'option_%s';
     public const SELECTED = 'selected="selected"';
     public const RENDERERS = [
@@ -30,23 +29,12 @@ class ExtraFields extends AbstractFieldArray
      * @var array
      */
     private $renderers;
-    /**
-     * @var LogRepository
-     */
-    private $logger;
 
-    /**
-     * ExtraFields constructor.
-     * @param Context $context
-     * @param LogRepository $logger
-     * @param array $data
-     */
     public function __construct(
         Context $context,
-        LogRepository $logger,
+        private readonly LogRepository $logger,
         array $data = []
     ) {
-        $this->logger = $logger;
         parent::__construct($context, $data);
     }
 

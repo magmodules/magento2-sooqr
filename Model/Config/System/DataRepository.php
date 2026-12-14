@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Config\System;
 
+use Magento\Store\Model\Store;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigInterface;
 use Magmodules\Sooqr\Api\Config\System\DataInterface;
 
@@ -45,18 +46,20 @@ class DataRepository extends SearchRepository implements DataInterface
      */
     public function getFilename(?int $storeId = null): string
     {
+        // A name, never a path: "../" in the setting wrote the feed outside media/sooqr.
         $fileName = strtolower($this->getStoreValue(self::XML_PATH_FILENAME, $storeId));
+        $fileName = ltrim((string)preg_replace('#^.*[/\\\\]#', '', $fileName), '.');
         return str_replace('.xml', '', $fileName) . '-' . $storeId . '.xml';
     }
 
     /**
      * @inheritDoc
      */
-    public function getBatchSize(): int
+    public function getBatchSize(?int $storeId = null): int
     {
-        return $this->getStoreValue(self::XML_PATH_BATCH_SIZE)
-            ? (int)$this->getStoreValue(self::XML_PATH_BATCH_SIZE)
-            : 20000;
+        $batchSize = (int)$this->getStoreValue(self::XML_PATH_BATCH_SIZE, $storeId);
+
+        return $batchSize > 0 ? $batchSize : 20000;
     }
 
     /**
@@ -76,9 +79,9 @@ class DataRepository extends SearchRepository implements DataInterface
 
     /**
      * @param int $storeId
-     * @return array|null
+     * @return array
      */
-    private function getExtraAttributes(int $storeId): ?array
+    private function getExtraAttributes(int $storeId): array
     {
         $extraAttributes = [];
         foreach ($this->getStoreValueArray(self::XML_PATH_EXTRA_FIELDS, $storeId) as $savedValues) {
@@ -100,38 +103,17 @@ class DataRepository extends SearchRepository implements DataInterface
     /**
      * @inheritDoc
      */
-    public function getImageResize()
-    {
-
-        $resize = $this->getStoreValue(self::XML_PATH_IMAGE_RESIZE);
-
-        if ($resize == 'fixed') {
-            return $this->getStoreValue(self::XML_PATH_IMAGE_RESIZE_FIXED);
-        }
-        if ($resize == 'custom') {
-            return $this->getStoreValue(self::XML_PATH_IMAGE_SIZE_CUSTOM);
-        }
-
-        return false;
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function getStaticFields(int $storeId): array
     {
-        return [
-            'currency' => $this->getStore($storeId)->getCurrentCurrency()->getCode(),
-            'content_type' => 'product',
-            'is_bundle' => [
-                'type_id == bundle' => 'true',
-                'type_id != bundle' => 'false',
-            ],
+        // The display currency of the store view, which is the currency the prices are collected
+        // in. Not the "current" currency: that one is read from the session of whoever starts the
+        // run, and asking for it reopens that session, which holds every other request of the same
+        // admin until the feed is written.
+        $store = $this->getStore($storeId);
 
-            'is_parent' => [
-                'type_id default ' => 'false',
-                'type_id == configurable' => 'true',
-            ],
+        return [
+            'currency' => $store instanceof Store ? (string)$store->getDefaultCurrencyCode() : '',
+            'content_type' => 'product',
         ];
     }
 

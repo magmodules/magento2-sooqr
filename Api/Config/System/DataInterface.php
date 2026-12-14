@@ -24,12 +24,8 @@ interface DataInterface extends SearchInterface
     public const XML_PATH_DESCRIPTION_SOURCE = 'sooqr_data/product_data/description_attribute';
     public const XML_PATH_BRAND_SOURCE = 'sooqr_data/product_data/brand_attribute';
     public const XML_PATH_IMAGE_SOURCE = 'sooqr_data/product_data/image_source';
-    public const XML_PATH_IMAGE_RESIZE = 'sooqr_data/product_data/image_resize';
-    public const XML_PATH_IMAGE_RESIZE_FIXED = 'sooqr_data/product_data/image_resize_fixed';
-    public const XML_PATH_IMAGE_SIZE_CUSTOM = 'sooqr_data/product_data/image_size_custom';
     public const XML_PATH_EXTRA_FIELDS = 'sooqr_data/product_data/extra_fields';
     public const XML_PATH_ADD_RATING_SUMMARY = 'sooqr_data/product_data/add_rating_summary';
-    public const CATEGORY_CHANGED_FLAG_PATH = 'sooqr_data/product_data/category_changed_flag';
 
     /** Product Types Group */
     public const XML_PATH_CONFIGURABLE = 'sooqr_data/product_types/configurable';
@@ -80,14 +76,14 @@ interface DataInterface extends SearchInterface
      *
      * @return string
      */
-    public function getFilename(int $storeId): string;
+    public function getFilename(?int $storeId = null): string;
 
     /**
      * Get batch size for feed
      *
      * @return int
      */
-    public function getBatchSize(): int;
+    public function getBatchSize(?int $storeId = null): int;
 
     /**
      * Return all enabled storeIds
@@ -113,11 +109,6 @@ interface DataInterface extends SearchInterface
      * @return string
      */
     public function getImageAttribute(int $storeId): string;
-
-    /**
-     * @return bool|mixed
-     */
-    public function getImageResize();
 
     /**
      * Returns array of static fields
