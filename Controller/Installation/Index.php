@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Controller\Installation;
 
-use Magento\Framework\App\ActionInterface;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\Controller\Result\JsonFactory;
@@ -15,32 +15,15 @@ use Magento\Framework\Controller\ResultInterface;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
 
 /**
- * Installation Index Controller
+ * The installation check: the store views that send a feed, with the module version they run. The
+ * Magento version stays out of this public answer.
  */
-class Index implements ActionInterface
+class Index implements HttpGetActionInterface
 {
-
-    /**
-     * @var JsonFactory
-     */
-    private $resultJsonFactory;
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-
-    /**
-     * Index constructor.
-     *
-     * @param ConfigProvider $configProvider
-     * @param JsonFactory $resultJsonFactory
-     */
     public function __construct(
-        ConfigProvider $configProvider,
-        JsonFactory $resultJsonFactory
+        private readonly ConfigProvider $configProvider,
+        private readonly JsonFactory $resultJsonFactory
     ) {
-        $this->configProvider = $configProvider;
-        $this->resultJsonFactory = $resultJsonFactory;
     }
 
     /**
@@ -53,7 +36,7 @@ class Index implements ActionInterface
     }
 
     /**
-     * @return array
+     * @return array<string, array<int, array<string, string|null>>>
      */
     private function getData(): array
     {
@@ -61,12 +44,12 @@ class Index implements ActionInterface
         foreach ($this->configProvider->getAllEnabledStoreIds() as $sId) {
             $store = $this->configProvider->getStore($sId);
             $json['feeds'][$sId] = [
-                'name' => $store->getName(),
+                'name' => $store?->getName(),
                 'extension' => 'Magmodules_Sooqr',
-                'platform_version' => $this->configProvider->getMagentoVersion(),
                 'extension_version' => $this->configProvider->getExtensionVersion(),
             ];
         }
+
         return $json;
     }
 }

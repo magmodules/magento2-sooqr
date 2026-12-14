@@ -7,11 +7,11 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Controller\Cart;
 
-use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Api\ProductRepositoryInterface;
+use Magento\Catalog\Model\Product;
 use Magento\Checkout\Model\Cart;
 use Magento\Checkout\Model\Session;
-use Magento\Framework\App\ActionInterface;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\Response\RedirectInterface;
@@ -30,131 +30,35 @@ use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
 use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
+use Magmodules\Sooqr\Service\Frontend\FormKeyCheck;
 
 /**
  * Class Add
  */
-class Add implements ActionInterface
+class Add implements HttpGetActionInterface
 {
-    /**
-     * @var Cart
-     */
-    private $cart;
-    /**
-     * @var Session
-     */
-    private $checkoutSession;
-    /**
-     * @var ScopeConfigInterface
-     */
-    private $scopeConfig;
-    /**
-     * @var FormKey
-     */
-    private $formKey;
-    /**
-     * @var RedirectInterface
-     */
-    private $redirect;
-    /**
-     * @var ProductRepositoryInterface
-     */
-    private $productRepository;
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-    /**
-     * @var Escaper
-     */
-    private $escaper;
-    /**
-     * @var LogRepository
-     */
-    private $logger;
-    /**
-     * @var MessageManagerInterface
-     */
-    private $messageManager;
-    /**
-     * @var RequestInterface
-     */
-    private $request;
-    /**
-     * @var EventManagerInterface
-     */
-    private $eventManager;
-    /**
-     * @var ResponseInterface
-     */
-    private $response;
-    /**
-     * @var RedirectFactory
-     */
-    protected $resultRedirectFactory;
-    /**
-     * @var UrlInterface
-     */
-    protected $url;
+    private readonly RedirectInterface $redirect;
 
-    /**
-     * Add constructor.
-     *
-     * @param FormKey $formKey
-     * @param Cart $cart
-     * @param ProductRepositoryInterface $productRepository
-     * @param RedirectInterface $redirectInterface
-     * @param StoreManagerInterface $storeManager
-     * @param ConfigProvider $configProvider
-     * @param Session $checkoutSession
-     * @param ScopeConfigInterface $scopeConfig
-     * @param Escaper $escaper
-     * @param LogRepository $logger
-     * @param MessageManagerInterface $messageManager
-     * @param RequestInterface $request
-     * @param EventManagerInterface $eventManager
-     * @param ResponseInterface $response
-     * @param RedirectFactory $resultRedirectFactory
-     * @param UrlInterface $url
-     */
     public function __construct(
-        FormKey $formKey,
-        Cart $cart,
-        ProductRepositoryInterface $productRepository,
+        private readonly FormKey $formKey,
+        private readonly Cart $cart,
+        private readonly ProductRepositoryInterface $productRepository,
         RedirectInterface $redirectInterface,
-        StoreManagerInterface $storeManager,
-        ConfigProvider $configProvider,
-        Session $checkoutSession,
-        ScopeConfigInterface $scopeConfig,
-        Escaper $escaper,
-        LogRepository $logger,
-        MessageManagerInterface $messageManager,
-        RequestInterface $request,
-        EventManagerInterface $eventManager,
-        ResponseInterface $response,
-        RedirectFactory $resultRedirectFactory,
-        UrlInterface $url
+        private readonly StoreManagerInterface $storeManager,
+        private readonly ConfigProvider $configProvider,
+        private readonly Session $checkoutSession,
+        private readonly ScopeConfigInterface $scopeConfig,
+        private readonly Escaper $escaper,
+        private readonly LogRepository $logger,
+        private readonly MessageManagerInterface $messageManager,
+        private readonly RequestInterface $request,
+        private readonly EventManagerInterface $eventManager,
+        private readonly ResponseInterface $response,
+        private readonly RedirectFactory $resultRedirectFactory,
+        private readonly UrlInterface $url,
+        private readonly FormKeyCheck $formKeyCheck
     ) {
-        $this->formKey = $formKey;
-        $this->cart = $cart;
-        $this->productRepository = $productRepository;
         $this->redirect = $redirectInterface;
-        $this->storeManager = $storeManager;
-        $this->configProvider = $configProvider;
-        $this->checkoutSession = $checkoutSession;
-        $this->scopeConfig = $scopeConfig;
-        $this->escaper = $escaper;
-        $this->logger = $logger;
-        $this->messageManager = $messageManager;
-        $this->request = $request;
-        $this->eventManager = $eventManager;
-        $this->response = $response;
-        $this->resultRedirectFactory = $resultRedirectFactory;
-        $this->url = $url;
     }
 
     /**
@@ -166,8 +70,11 @@ class Add implements ActionInterface
     public function execute(): Redirect
     {
         if (!$this->configProvider->addToCartController()) {
-            $this->messageManager->addErrorMessage(__('Controller disabled in admin'));
-            return $this->goBack();
+            return $this->refuse((string)__('Controller disabled in admin'));
+        }
+
+        if (!$this->formKeyCheck->isAllowed($this->request, 'cart')) {
+            return $this->refuse((string)__('Invalid Form Key. Please refresh the page.'));
         }
 
         try {
@@ -210,11 +117,11 @@ class Add implements ActionInterface
             if (!$url = $this->checkoutSession->getRedirectUrl(true)) {
                 $url = $this->redirect->getRedirectUrl($this->getCartUrl());
             }
-            return $this->goBack($url);
+            return $this->goBack((string)$url);
         } catch (\Exception $e) {
             $this->messageManager->addExceptionMessage(
                 $e,
-                __('We can\'t add this item to your shopping cart right now.')
+                (string)__('We can\'t add this item to your shopping cart right now.')
             );
             $this->logger->addErrorLog('addProductToCart', $e->getMessage());
             return $this->goBack();
@@ -222,11 +129,25 @@ class Add implements ActionInterface
     }
 
     /**
-     * @param null $backUrl
+     * Back to the page the link was used on, with the reason. Not through goBack(): with a return_url
+     * that clears every message, and the visitor saw nothing happen and no reason why.
+     *
+     * @param string $message
+     * @return Redirect
+     */
+    private function refuse(string $message): Redirect
+    {
+        $this->messageManager->addErrorMessage($message);
+
+        return $this->resultRedirectFactory->create()->setUrl($this->redirect->getRefererUrl());
+    }
+
+    /**
+     * @param string|null $backUrl
      * @return Redirect
      * @throws NoSuchEntityException
      */
-    private function goBack($backUrl = null)
+    private function goBack(?string $backUrl = null): Redirect
     {
         $resultRedirect = $this->resultRedirectFactory->create();
 
@@ -241,12 +162,12 @@ class Add implements ActionInterface
      * Get resolved back url
      *
      * @param string|null $defaultUrl
-     * @return mixed|null|string
+     * @return string|null
      * @throws NoSuchEntityException
      */
-    private function getBackUrl($defaultUrl = null)
+    private function getBackUrl(?string $defaultUrl = null): ?string
     {
-        $returnUrl = $this->request->getParam('return_url');
+        $returnUrl = (string)$this->request->getParam('return_url');
         if ($returnUrl && $this->isInternalUrl($returnUrl)) {
             $this->messageManager->getMessages()->clear();
             return $returnUrl;
@@ -278,7 +199,7 @@ class Add implements ActionInterface
         /**
          * Url must start from base secure or base unsecure url
          */
-        /** @var $store Store */
+        /** @var Store $store */
         $store = $this->storeManager->getStore();
         $unsecure = strpos($url, (string) $store->getBaseUrl()) === 0;
         $secure = strpos($url, (string) $store->getBaseUrl(UrlInterface::URL_TYPE_LINK, true)) === 0;
@@ -288,14 +209,19 @@ class Add implements ActionInterface
     /**
      * Initialize product instance from request data
      *
-     * @return ProductInterface
+     * @return Product
      * @throws NoSuchEntityException
      */
-    private function initProduct()
+    private function initProduct(): Product
     {
         $productId = (int)$this->request->getParam('product');
-        $storeId = $this->storeManager->getStore()->getId();
-        return $this->productRepository->getById($productId, false, $storeId);
+        $storeId = (int)$this->storeManager->getStore()->getId();
+        $product = $this->productRepository->getById($productId, false, $storeId);
+        if (!$product instanceof Product) {
+            throw new NoSuchEntityException(__('The product that was requested doesn\'t exist.'));
+        }
+
+        return $product;
     }
 
     /**

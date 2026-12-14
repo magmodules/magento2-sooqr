@@ -35,14 +35,6 @@ class SearchRepository extends BaseConfigRepository implements SearchInterface
     /**
      * @inheritDoc
      */
-    public function debugEnabled(): bool
-    {
-        return $this->isSetFlag(self::XML_PATH_SEARCH_DEBUG);
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function getDesignVersion(): string
     {
         return $this->getStoreValue(self::XML_PATH_SEARCH_VERSION);
@@ -70,6 +62,14 @@ class SearchRepository extends BaseConfigRepository implements SearchInterface
     public function addToCompareController(): bool
     {
         return $this->isSearchEnabled() && $this->isSetFlag(self::XML_PATH_ADD_TO_COMPARE);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function isFormKeyRequired(): bool
+    {
+        return $this->isSetFlag(self::XML_PATH_REQUIRE_FORM_KEY);
     }
 
     /**
@@ -103,6 +103,6 @@ class SearchRepository extends BaseConfigRepository implements SearchInterface
      */
     public function getLoaderType(): string
     {
-        return $this->getStoreValue(self::XML_PATH_SEARCH_LOADER) ?? 'default';
+        return $this->getStoreValue(self::XML_PATH_SEARCH_LOADER) ?: 'default';
     }
 }

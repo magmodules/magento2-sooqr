@@ -1,0 +1,118 @@
+<?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+use Magento\Framework\View\Element\Template;
+use Magento\Framework\View\Helper\SecureHtmlRenderer;
+use Magmodules\Sooqr\ViewModel\Search;
+use Magento\Framework\Escaper;
+
+/**
+ * The script that loads Spotler Activate Search, shared by search.phtml (Luma) and hyva/search.phtml.
+ *
+ * @var Template $block
+ * @var Search $viewModel
+ * @var SecureHtmlRenderer $secureRenderer
+ * @var Escaper $escaper
+ */
+$viewModel = $block->getData('view_model');
+
+if (!$viewModel->isSearchEnabled()) {
+    return;
+}
+
+if ($viewModel->getLoaderType() == 'custom'):
+    $scriptString = '
+    (function() {
+        var ws = document.createElement(\'script\'); ws.type = \'text/javascript\'; ws.async = true;
+        ws.src = (\'https:\' === document.location.protocol ? \'https://\' : \'http://\')
+        + \'' . $escaper->escapeUrl($viewModel->getSooqrScriptUri()) . '\';
+        var s = document.getElementsByTagName(\'script\')[0]; s.parentNode.insertBefore(ws, s);
+    })();';
+else:
+    $scriptString = '
+    var _wssq = _wssq || [];
+    _wssq.push([\'_load\', {\'suggest\': ' . /* @noEscape */ $viewModel->getSooqrOptions() . '}]);
+    _wssq.push([\'suggest._setPosition\', \'screen-middle\']);
+    _wssq.push([\'suggest._setLocale\', \'' . $escaper->escapeJs($viewModel->getSooqrLanguage()) . '\']);';
+
+    if ($viewModel->isTrackingEnabled()):
+        $scriptString .= '
+        (function() {
+            var ws = document.createElement(\'script\'); ws.type = \'text/javascript\'; ws.async = true;
+            ws.src = (\'https:\' == document.location.protocol ? \'https://\' : \'http://\')
+            + \'' . $escaper->escapeUrl($viewModel->getSooqrInsightsUri()) . '\';
+            var s = document.getElementsByTagName(\'script\')[0]; s.parentNode.insertBefore(ws, s);
+        })();';
+    endif;
+
+    $scriptString .= '
+    (function () {
+        var ws = document.createElement(\'script\');
+        ws.type = \'text/javascript\';
+        ws.async = true;
+        ws.src = (\'https:\' === document.location.protocol ? \'https://\' : \'http://\')
+        + \'' . $escaper->escapeUrl($viewModel->getSooqrScriptUri()) . '\';
+        var s = document.getElementsByTagName(\'script\')[0];
+        s.parentNode.insertBefore(ws, s);
+    })();';
+endif;
+
+?>
+<?= /* @noEscape */ $secureRenderer->renderTag('script', [], $scriptString, false) ?>
+<?php
+// The add to cart, wishlist and compare links of the search results are GET requests that only act
+// with the form key of the session (Service\Frontend\FormKeyCheck). Spotler renders them without
+// one, so the key is put on them the moment they are used: on a form as a hidden field, on a link as
+// a parameter, for a click and for a middle click alike. Capture phase, so it is there before the
+// Ajax add to cart reads the form.
+$formKeyScript = '
+(() => {
+    const target = /\/sooqr\/(cart|wishlist|compare)\/add(\/|$)/;
+    const formKey = () => {
+        const cookie = document.cookie.match(/(?:^|;\s*)form_key=([^;]+)/);
+        if (cookie) {
+            return decodeURIComponent(cookie[1]);
+        }
+        const field = document.querySelector(\'input[name="form_key"]\');
+        return field ? field.value : \'\';
+    };
+    const isTarget = (url) => {
+        try {
+            return target.test(new URL(url, window.location.href).pathname);
+        } catch (e) {
+            return false;
+        }
+    };
+
+    document.addEventListener(\'submit\', (event) => {
+        const form = event.target instanceof Element ? event.target.closest(\'form\') : null;
+        if (!form || !isTarget(form.getAttribute(\'action\') || \'\')) {
+            return;
+        }
+        let field = form.querySelector(\'input[name="form_key"]\');
+        if (!field) {
+            field = document.createElement(\'input\');
+            field.type = \'hidden\';
+            field.name = \'form_key\';
+            form.appendChild(field);
+        }
+        field.value = formKey();
+    }, true);
+
+    const onLink = (event) => {
+        const link = event.target instanceof Element ? event.target.closest(\'a[href]\') : null;
+        if (!link || !isTarget(link.href)) {
+            return;
+        }
+        const url = new URL(link.href, window.location.href);
+        url.searchParams.set(\'form_key\', formKey());
+        link.href = url.toString();
+    };
+    document.addEventListener(\'click\', onLink, true);
+    document.addEventListener(\'auxclick\', onLink, true);
+})();';
+?>
+<?= /* @noEscape */ $secureRenderer->renderTag('script', [], $formKeyScript, false) ?>
