@@ -2,14 +2,14 @@
     "name": "magmodules/magento2-sooqr",
     "description": "Sooqr integration for Magento 2",
     "type": "magento2-module",
-    "version": "2.5.2",
+    "version": "2.6.0",
     "license": [
         "OSL-3.0",
         "AFL-3.0"
     ],
     "require": {
-        "magento/framework": ">=102.0.2",
-        "php": ">=7.4.0",
+        "magento/framework": ">=103.0.4",
+        "php": ">=8.1.0",
         "ext-libxml": "*",
         "ext-dom": "*",
         "ext-json": "*"
@@ -21,6 +21,32 @@
         "files": [ "registration.php" ],
         "psr-4": {
             "Magmodules\\Sooqr\\": ""
+        }
+    },
+    "support": {
+        "email": "info@magmodules.eu",
+        "docs": "https://www.magmodules.eu/help/magento2-spotler-activate-search.html"
+    },
+    "extra": {
+        "magmodules": {
+            "module-name": {
+                "en": "Spotler Activate Search",
+                "nl": "Spotler Activate Search"
+            },
+            "links": {
+                "product": {
+                    "en": "https://www.magmodules.eu/magento2-spotler-activate-search.html",
+                    "nl": "https://www.magmodules.nl/magento2-spotler-activate-search.html"
+                },
+                "docs": {
+                    "en": "https://www.magmodules.eu/help/magento2-spotler-activate-search.html",
+                    "nl": "https://www.magmodules.nl/help/magento2-spotler-activate-search.html"
+                },
+                "support": {
+                    "en": "https://www.magmodules.eu/support",
+                    "nl": "https://www.magmodules.nl/support"
+                }
+            }
         }
     }
 }
