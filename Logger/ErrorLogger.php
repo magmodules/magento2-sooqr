@@ -15,21 +15,10 @@ use Monolog\Logger;
  */
 class ErrorLogger
 {
-    private Logger $logger;
-    private Json $json;
-
-    /**
-     * ErrorLogger constructor.
-     *
-     * @param Logger $logger
-     * @param Json $json
-     */
     public function __construct(
-        Logger $logger,
-        Json $json
+        private readonly Logger $logger,
+        private readonly Json $json
     ) {
-        $this->logger = $logger;
-        $this->json = $json;
     }
 
     /**

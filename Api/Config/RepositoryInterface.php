@@ -22,14 +22,11 @@ interface RepositoryInterface extends DataInterface
 
     /** General Group */
     public const XML_PATH_EXTENSION_ENABLE = 'sooqr_general/general/enable';
-    public const XML_PATH_EXTENSION_VERSION = 'sooqr_general/general/version';
     public const XML_PATH_CLEANUP_OFFSET = 'sooqr_data/general/cleanup_offset';
     public const XML_PATH_DEBUG = 'sooqr_general/debug/enable';
 
     /** Credentials Group */
-    public const XML_PATH_ENVIRONMENT = 'sooqr_general/credentials/environment';
     public const XML_PATH_ACCOUNT_ID = 'sooqr_general/credentials/account_id';
-    public const XML_PATH_API_KEY = 'sooqr_general/credentials/api_key';
 
     /**
      * Check if module is enabled
@@ -75,20 +72,13 @@ interface RepositoryInterface extends DataInterface
     public function getFeedFooter(int $qty): array;
 
     /**
-     * @param null|int $storeId
-     *
-     * @return bool
-     */
-    public function isInProduction(?int $storeId = null): bool;
-
-    /**
-     * Get current or specified store
+     * Get current or specified store, null when the shop has no stores yet
      *
      * @param int|null $storeId
      *
-     * @return StoreInterface
+     * @return StoreInterface|null
      */
-    public function getStore(?int $storeId = null): StoreInterface;
+    public function getStore(?int $storeId = null): ?StoreInterface;
 
     /**
      * Returns true if debug log is enabled

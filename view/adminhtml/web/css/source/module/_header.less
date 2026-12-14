@@ -1,0 +1,25 @@
+//
+//  Header
+//  ---------------------------------------------
+
+form[action*="section/sooqr_"] {
+    .sooqr-variables();
+
+    .mm-ui-header-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+    }
+
+    // The Spotler header (.sooqr-header in css/styles.css) centers its links and spaces them with a
+    // right margin; inside the actions row the gap does that, for the self-test button as well.
+    .sooqr-header .mm-ui-header-actions {
+        align-items: center;
+        justify-content: center;
+        gap: 16px 50px;
+
+        a {
+            margin-right: 0;
+        }
+    }
+}

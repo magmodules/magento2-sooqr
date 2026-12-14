@@ -7,11 +7,8 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Config;
 
-use Exception;
-use Magento\Store\Api\Data\StoreInterface;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigRepositoryInterface;
 use Magmodules\Sooqr\Model\Config\System\DataRepository;
-use Magmodules\Sooqr\Model\Config\Source\Environment;
 
 /**
  * Config repository class
@@ -24,27 +21,7 @@ class Repository extends DataRepository implements ConfigRepositoryInterface
      */
     public function getExtensionVersion(): string
     {
-        return $this->getStoreValue(self::XML_PATH_EXTENSION_VERSION);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getStore(?int $storeId = null): StoreInterface
-    {
-        try {
-            if ($storeId) {
-                return $this->storeManager->getStore($storeId);
-            } else {
-                return $this->storeManager->getStore();
-            }
-        } catch (Exception $e) {
-            if ($store = $this->storeManager->getDefaultStoreView()) {
-                return $store;
-            }
-        }
-        $stores = $this->storeManager->getStores();
-        return reset($stores);
+        return 'v' . (string)($this->getComposerData()['version'] ?? '0.0.0');
     }
 
     /**
@@ -68,7 +45,7 @@ class Repository extends DataRepository implements ConfigRepositoryInterface
      */
     public function logDebug(): bool
     {
-        return true;
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_DEBUG);
     }
 
     /**
@@ -77,8 +54,7 @@ class Repository extends DataRepository implements ConfigRepositoryInterface
     public function getCredentials(?int $storeId = null): array
     {
         return [
-            'account_id'  => trim($this->getStoreValue(self::XML_PATH_ACCOUNT_ID, $storeId)),
-            'environment' => $this->getStoreValue(self::XML_PATH_ENVIRONMENT, $storeId)
+            'account_id' => trim($this->getStoreValue(self::XML_PATH_ACCOUNT_ID, $storeId)),
         ];
     }
 
@@ -105,14 +81,6 @@ class Repository extends DataRepository implements ConfigRepositoryInterface
             'products_total' => $qty,
             'date_created' => $this->dateTime->gmtDate()
         ];
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function isInProduction(?int $storeId = null): bool
-    {
-        return $this->getStoreValue(self::XML_PATH_ENVIRONMENT, $storeId) === Environment::PRODUCTION;
     }
 
     /**

@@ -11,8 +11,23 @@
         <tab id="sooqr" translate="label" sortOrder="300" class="sooqr-plugin">
             <label>Spotler</label>
         </tab>
-        <include path="Magmodules_Sooqr::system/general.xml"/>
-        <include path="Magmodules_Sooqr::system/data.xml"/>
-        <include path="Magmodules_Sooqr::system/search.xml"/>
+        <section id="sooqr_general" translate="label" type="text" sortOrder="1" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>General</label>
+            <tab>sooqr</tab>
+            <resource>Magmodules_Sooqr::config_sooqr_general</resource>
+            <include path="Magmodules_Sooqr::system/general.xml"/>
+        </section>
+        <section id="sooqr_data" translate="label" type="text" sortOrder="2" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Data</label>
+            <tab>sooqr</tab>
+            <resource>Magmodules_Sooqr::config_sooqr_data</resource>
+            <include path="Magmodules_Sooqr::system/data.xml"/>
+        </section>
+        <section id="sooqr_search" translate="label" type="text" sortOrder="3" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Search</label>
+            <tab>sooqr</tab>
+            <resource>Magmodules_Sooqr::config_sooqr_search</resource>
+            <include path="Magmodules_Sooqr::system/search.xml"/>
+        </section>
     </system>
 </config>
