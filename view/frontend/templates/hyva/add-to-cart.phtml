@@ -1,0 +1,109 @@
+<?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+use Magento\Framework\Escaper;
+use Magento\Framework\View\Element\Template;
+use Magento\Framework\View\Helper\SecureHtmlRenderer;
+
+/**
+ * The add-to-cart of the search results on a Hyvä storefront, rendered by hyva/search.phtml: the
+ * counterpart of web/js/add-to-cart.js, without RequireJS and the Luma customer data.
+ *
+ * The link answers with a redirect and leaves its own message, success or reason, in the session.
+ * Reloading the private content shows that message together with the new cart; a request that
+ * does not come back at all gets a message of its own.
+ *
+ * @var Template $block
+ * @var Escaper $escaper
+ * @var SecureHtmlRenderer $secureRenderer
+ */
+
+$failure = __('Something went wrong while adding product to the cart. Please reload page and try again.');
+
+$scriptString = '
+(() => {
+    const loader = document.querySelector(\'[data-sooqr-loader]\');
+    const failure = \'' . $escaper->escapeJs((string)$failure) . '\';
+
+    // Magento hands the message of the link, success or reason, over in the mage-messages cookie on
+    // its redirect. Hyvä reads that cookie when a page loads, and this page does not load again.
+    const showServerMessages = () => {
+        if (typeof hyva.initMessages === \'function\') {
+            hyva.initMessages();
+            return;
+        }
+        const raw = hyva.getCookie(\'mage-messages\');
+        if (!raw) {
+            return;
+        }
+        hyva.setCookie(\'mage-messages\', \'\', -1, true);
+        try {
+            window.dispatchMessages(JSON.parse(decodeURIComponent(raw.replace(/\\+/g, \'%20\'))), 5000);
+        } catch (e) {
+            // Not a list of messages: nothing to show.
+        }
+    };
+
+    document.addEventListener(\'submit\', (event) => {
+        const form = event.target.closest(\'form.sqrAddToCart\');
+        if (!form) {
+            return;
+        }
+        event.preventDefault();
+
+        const button = form.querySelector(\'button\');
+        const action = form.getAttribute(\'action\');
+        const query = new URLSearchParams(new FormData(form)).toString();
+
+        if (button) {
+            button.setAttribute(\'disabled\', \'disabled\');
+        }
+        loader.style.display = \'flex\';
+
+        fetch(action + (action.includes(\'?\') ? \'&\' : \'?\') + query, {
+            credentials: \'same-origin\',
+            headers: {\'X-Requested-With\': \'XMLHttpRequest\'}
+        }).then((response) => {
+            if (!response.ok) {
+                throw new Error(String(response.status));
+            }
+        }).catch(() => {
+            const close = document.querySelector(\'.sqr-closeButton\');
+            if (close) {
+                close.click();
+            }
+            window.dispatchMessages([{type: \'error\', text: failure}], 5000);
+        }).finally(() => {
+            showServerMessages();
+            hyva.setCookie(\'mage-cache-sessid\', \'\', -1, true);
+            window.dispatchEvent(new CustomEvent(\'reload-customer-section-data\'));
+            if (button) {
+                button.removeAttribute(\'disabled\');
+            }
+            loader.style.display = \'none\';
+        });
+    });
+})();';
+?>
+<?php
+// Inline styles: a Hyvä theme compiles only the Tailwind classes it finds in its own sources, and
+// this module is not one of them.
+?>
+<div data-sooqr-loader
+     role="status"
+     aria-live="polite"
+     style="display: none; position: fixed; inset: 0; z-index: 10000;
+            align-items: center; justify-content: center; background: rgba(255, 255, 255, .7);">
+    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color: currentColor;">
+        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"></circle>
+        <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12"
+                              dur="0.8s" repeatCount="indefinite"/>
+        </path>
+    </svg>
+    <span style="margin-left: 1rem; font-size: 1.25rem;"><?= $escaper->escapeHtml(__('Loading...')) ?></span>
+</div>
+<?= /* @noEscape */ $secureRenderer->renderTag('script', [], $scriptString, false) ?>

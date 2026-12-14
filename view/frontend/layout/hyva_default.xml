@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+-->
+<!--
+    Hyvä adds a hyva_ handle to every page it renders, so this file is read on a Hyvä storefront only.
+    The search snippet is plain JavaScript and the same on both; the Ajax add to cart of the search
+    results is built on RequireJS and the Luma customer data, and has a Hyvä build of its own.
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <referenceBlock name="magmodules_sooqr.search" template="Magmodules_Sooqr::hyva/search.phtml"/>
+    </body>
+</page>

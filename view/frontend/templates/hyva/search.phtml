@@ -1,0 +1,29 @@
+<?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+use Magento\Framework\View\Element\Template;
+use Magmodules\Sooqr\ViewModel\Search;
+
+/**
+ * The search snippet with the Ajax add to cart of the search results, on Hyvä; picked by
+ * layout/hyva_default.xml. A path of its own: the fallback of the former compatibility module
+ * replaces search.phtml when that module is still installed, never this one.
+ *
+ * @var Template $block
+ * @var Search $viewModel
+ */
+$viewModel = $block->getData('view_model');
+
+if (!$viewModel->isSearchEnabled()) {
+    return;
+}
+?>
+<?= /* @noEscape */ $block->fetchView((string)$block->getTemplateFile('Magmodules_Sooqr::search/snippet.phtml')) ?>
+<?php if ($viewModel->isAjaxAddToCartEnabled()): ?>
+    <?= /* @noEscape */ $block->fetchView(
+        (string)$block->getTemplateFile('Magmodules_Sooqr::hyva/add-to-cart.phtml')
+    ) ?>
+<?php endif; ?>
