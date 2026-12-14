@@ -21,7 +21,6 @@ use Magmodules\Sooqr\Api\Feed\Data\DataInterface;
  */
 class ResourceModel extends AbstractDb
 {
-
     /**
      * Main table name
      */
@@ -31,10 +30,6 @@ class ResourceModel extends AbstractDb
      * Main column name
      */
     public const PRIMARY = 'entity_id';
-
-    private File $file;
-    private DirectoryList $directoryList;
-    private LogRepository $logRepository;
 
     /**
      * @inheritDoc
@@ -46,15 +41,12 @@ class ResourceModel extends AbstractDb
 
     public function __construct(
         Context $context,
-        File $file,
-        LogRepository $logRepository,
-        DirectoryList $directoryList,
+        private readonly File $file,
+        private readonly LogRepository $logRepository,
+        private readonly DirectoryList $directoryList,
         $resourcePrefix = null
     ) {
         parent::__construct($context, $resourcePrefix);
-        $this->file = $file;
-        $this->logRepository = $logRepository;
-        $this->directoryList = $directoryList;
     }
 
     /**

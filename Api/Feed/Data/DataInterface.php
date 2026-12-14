@@ -24,11 +24,7 @@ interface DataInterface extends ExtensibleDataInterface
     public const EXECUTED_BY = 'executed_by';
     public const STARTED_AT = 'started_at';
     public const FINISHED_AT = 'finished_at';
-    public const DOWNLOADED_AT = 'downloaded_at';
     public const FILENAME = 'filename';
-    public const WEBHOOK_URL = 'webhook_url';
-    public const SENT_TO_PLATFORM = 'sent_to_platform';
-    public const RESPONSE = 'response';
     public const PRODUCTS = 'products';
     public const CMS_PAGES = 'cms_pages';
     public const CATEGORIES = 'categories';
@@ -114,22 +110,6 @@ interface DataInterface extends ExtensibleDataInterface
     public function setExecutedBy($executedBy): self;
 
     /**
-     * Set is data update was pushed to platform
-     *
-     * @param bool $sentToPlatform
-     *
-     * @return $this
-     */
-    public function setSentToPlatform(bool $sentToPlatform): self;
-
-    /**
-     * Get is data update was pushed to platform
-     *
-     * @return bool
-     */
-    public function getSentToPlatform(): bool;
-
-    /**
      * Get start time
      *
      * @return string
@@ -162,22 +142,6 @@ interface DataInterface extends ExtensibleDataInterface
     public function setFinishedAt(string $finishedAt): self;
 
     /**
-     * Get download time
-     *
-     * @return string
-     */
-    public function getDownloadAt(): string;
-
-    /**
-     * Set download time
-     *
-     * @param string $downloadAt
-     *
-     * @return $this
-     */
-    public function setDownloadAt(string $downloadAt): self;
-
-    /**
      * Get file name
      *
      * @return string
@@ -192,38 +156,6 @@ interface DataInterface extends ExtensibleDataInterface
      * @return $this
      */
     public function setFilename(string $filename): self;
-
-    /**
-     * Get webhook url
-     *
-     * @return string
-     */
-    public function getWebhookUrl(): ?string;
-
-    /**
-     * Set webhook url
-     *
-     * @param string $url
-     *
-     * @return $this
-     */
-    public function setWebhookUrl(string $url): self;
-
-    /**
-     * Get response result
-     *
-     * @return string
-     */
-    public function getResponse(): string;
-
-    /**
-     * Set response result
-     *
-     * @param string $response
-     *
-     * @return $this
-     */
-    public function setResponse(string $response): DataInterface;
 
     /**
      * Get if Categories generated

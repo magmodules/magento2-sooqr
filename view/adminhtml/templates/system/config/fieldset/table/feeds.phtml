@@ -2,44 +2,55 @@
 /**
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
- *
- * @var $block Magmodules\Sooqr\Block\Adminhtml\System\Config\Form\Table\Feeds
  */
+
+/** @var Magmodules\Sooqr\Block\Adminhtml\System\Config\Form\Table\Feeds $block */
+/** @var Magento\Framework\Escaper $escaper */
 ?>
-<tr class="sooqr-table" id="row_<?= $block->escapeHtml($block->getHtmlId()); ?>">
-    <td class="label"><?= $block->escapeHtml(__('Feeds')) ?></td>
+<tr class="sooqr-table" id="row_sooqr_data_general_feeds">
+    <td class="label"><?= $escaper->escapeHtml(__('Feeds')) ?></td>
     <td class="value">
-        <table class="data-grid" id="<?= $block->escapeHtml($block->getId()) ?>_table">
+        <table class="data-grid" id="sooqr_data_general_feeds_table">
             <thead>
-                <th>
-                    <?= $block->escapeHtml(__('StoreView')) ?>
-                </th>
-                <th>
-                    <?= $block->escapeHtml(__('Feed file')) ?>
-                </th>
-                <th>
-                    <?= $block->escapeHtml(__('Edit')) ?>
-                </th>
+                <tr>
+                    <th><?= $escaper->escapeHtml(__('StoreView')) ?></th>
+                    <th><?= $escaper->escapeHtml(__('Feed file')) ?></th>
+                    <th><?= $escaper->escapeHtml(__('Action')) ?></th>
+                </tr>
             </thead>
             <tbody>
                 <?php foreach ($block->getStoreData() as $store): ?>
-                    <tr>
+                    <tr data-role="mm-feed-row"
+                        data-progress-url="<?= $escaper->escapeUrl($store['progress_url']) ?>">
+                        <td><?= $escaper->escapeHtml($store['name']) ?></td>
                         <td>
-                            <?= $block->escapeHtml($store['name']); ?>
-                        </td>
-                        <td>
-                            <a href="<?= $block->escapeUrl($store['full_url']); ?>">
-                                <?= $block->escapeHtml($store['full_url']) ?>
+                            <a href="<?= $escaper->escapeUrl($store['full_url']) ?>" target="_blank">
+                                <?= $escaper->escapeHtml($store['full_url']) ?>
                             </a>
                         </td>
                         <td>
-                            <a href="<?= $block->escapeUrl($store['preview_url']); ?>">
-                                <?= $block->escapeHtml(__('Preview')) ?>
-                            </a>
-                            <br/>
-                            <a href="<?= $block->escapeUrl($store['grid_url']); ?>">
-                                <?= $block->escapeHtml(__('All Feeds')) ?>
-                            </a>
+                            <div class="action-wrapper">
+                                <?php if ($store['enabled']): ?>
+                                    <button type="button"
+                                            class="mm-feed-generate"
+                                            data-role="mm-feed-generate"
+                                            data-ajax-url="<?= $escaper->escapeUrl($store['generate_url']) ?>">
+                                        <?= $escaper->escapeHtml(__('Generate')) ?>
+                                    </button>
+                                <?php endif; ?>
+                                <a href="<?= $escaper->escapeUrl($store['preview_url']) ?>">
+                                    <?= $escaper->escapeHtml(__('Preview')) ?>
+                                </a>
+                                <a href="<?= $escaper->escapeUrl($store['grid_url']) ?>">
+                                    <?= $escaper->escapeHtml(__('All Feeds')) ?>
+                                </a>
+                            </div>
+                            <div class="mm-feed-progress" data-role="mm-feed-progress" style="display: none;">
+                                <span data-role="mm-feed-progress-label"></span>
+                                <div class="mm-feed-progress__track">
+                                    <div class="mm-feed-progress__bar" data-role="mm-feed-progress-bar"></div>
+                                </div>
+                            </div>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -48,3 +59,12 @@
     </td>
     <td></td>
 </tr>
+<script type="text/x-magento-init">
+    {
+        "#sooqr_data_general_feeds_table": {
+            "Magmodules_Sooqr/js/feed-progress": {
+                "formKey": "<?= $escaper->escapeJs($block->getFormKey()) ?>"
+            }
+        }
+    }
+</script>

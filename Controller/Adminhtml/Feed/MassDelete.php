@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magmodules\Sooqr\Controller\Adminhtml\Feed;
 
 use Magento\Backend\App\Action;
+use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Ui\Component\MassAction\Filter;
 use Magento\Framework\Controller\Result\Redirect;
@@ -19,32 +20,17 @@ use Magmodules\Sooqr\Model\Feed\Collection as FeedCollection;
 /**
  * Mass Delete Feed Controller
  */
-class MassDelete extends Action
+class MassDelete extends Action implements HttpPostActionInterface
 {
     public const ADMIN_RESOURCE = 'Magmodules_Sooqr::feed';
 
-    private FeedRepository $feedRepository;
-    private CollectionFactory $collectionFactory;
-    private Filter $filter;
-
-    /**
-     * Constructor.
-     *
-     * @param Action\Context $context
-     * @param Filter $filter
-     * @param CollectionFactory $collectionFactory
-     * @param FeedRepository $feedRepository
-     */
     public function __construct(
         Action\Context $context,
-        Filter $filter,
-        CollectionFactory $collectionFactory,
-        FeedRepository $feedRepository
+        private readonly Filter $filter,
+        private readonly CollectionFactory $collectionFactory,
+        private readonly FeedRepository $feedRepository
     ) {
         parent::__construct($context);
-        $this->filter = $filter;
-        $this->collectionFactory = $collectionFactory;
-        $this->feedRepository = $feedRepository;
     }
 
     /**
@@ -57,8 +43,17 @@ class MassDelete extends Action
     {
         $resultRedirect = $this->resultFactory->create(ResultFactory::TYPE_REDIRECT);
 
+        try {
+            $feeds = $this->getCollection();
+        } catch (LocalizedException $exception) {
+            // The grid's filter refuses a request that selects nothing.
+            $this->messageManager->addErrorMessage($exception->getMessage());
+
+            return $resultRedirect->setPath('*/*/');
+        }
+
         $deletedCount = 0;
-        foreach ($this->getCollection() as $feed) {
+        foreach ($feeds as $feed) {
             try {
                 $this->feedRepository->deleteById((int)$feed->getId());
                 $deletedCount++;
@@ -77,23 +72,19 @@ class MassDelete extends Action
     }
 
     /**
-     * Get selected collection
+     * The feeds the grid's mass action applies to.
      *
-     * @return FeedCollection $collection
+     * Read through the grid's own filter, which knows "selected", "excluded" and the filters that
+     * were on the grid. Without a "selected" parameter - which is what "Select All" sends - the
+     * whole table used to come back, also when rows were excluded or the grid was filtered.
+     *
+     * @return FeedCollection
      * @throws LocalizedException
      */
     private function getCollection(): FeedCollection
     {
-        if ($selected = $this->getRequest()->getParam('selected')) {
-            $collection = $this->collectionFactory->create()
-                ->addFieldToFilter(
-                    'entity_id',
-                    ['in' => $selected]
-                );
-        } else {
-            /** @var FeedCollection $collection */
-            $collection = $this->collectionFactory->create();
-        }
+        /** @var FeedCollection $collection */
+        $collection = $this->filter->getCollection($this->collectionFactory->create());
 
         return $collection;
     }

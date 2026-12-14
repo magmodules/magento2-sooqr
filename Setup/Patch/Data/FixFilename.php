@@ -12,19 +12,15 @@ use Magento\Framework\Setup\Patch\DataPatchInterface;
 
 class FixFilename implements DataPatchInterface
 {
-
-    private ModuleDataSetupInterface $moduleDataSetup;
-
     public function __construct(
-        ModuleDataSetupInterface $moduleDataSetup
+        private readonly ModuleDataSetupInterface $moduleDataSetup
     ) {
-        $this->moduleDataSetup = $moduleDataSetup;
     }
 
     /**
      * @inheritdoc
      */
-    public function apply()
+    public function apply(): self
     {
         $this->moduleDataSetup->getConnection()->startSetup();
 
@@ -38,7 +34,7 @@ class FixFilename implements DataPatchInterface
         foreach ($rows as $row) {
             $entityId = $row['entity_id'];
             $oldFilename = $row['filename'];
-            $newFilename = basename($oldFilename, '.xml');
+            $newFilename = (string)preg_replace('#^.*/|\.xml$#', '', (string)$oldFilename);
 
             if ($newFilename !== $oldFilename) {
                 $connection->update(

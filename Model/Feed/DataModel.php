@@ -7,14 +7,12 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Feed;
 
-use Magento\Framework\Api\DataObjectHelper;
 use Magento\Framework\Api\ExtensibleDataInterface;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Model\AbstractModel;
 use Magento\Framework\Model\Context;
 use Magento\Framework\Registry;
 use Magmodules\Sooqr\Api\Feed\Data\DataInterface;
-use Magmodules\Sooqr\Api\Feed\Data\DataInterfaceFactory;
 
 /**
  * Class DataModel
@@ -23,55 +21,17 @@ use Magmodules\Sooqr\Api\Feed\Data\DataInterfaceFactory;
  */
 class DataModel extends AbstractModel implements ExtensibleDataInterface, DataInterface
 {
-
     protected $_eventPrefix = 'sooqr_feed';
-    protected DataObjectHelper $dataObjectHelper;
-    protected DataInterfaceFactory $dataFactory;
-    private DirectoryList $directoryList;
 
-    /**
-     * DataModel constructor.
-     * @param Context $context
-     * @param Registry $registry
-     * @param DataInterfaceFactory $dataFactory
-     * @param DataObjectHelper $dataObjectHelper
-     * @param ResourceModel $resource
-     * @param Collection $collection
-     * @param DirectoryList $directoryList
-     * @param array $data
-     */
     public function __construct(
         Context $context,
         Registry $registry,
-        DataInterfaceFactory $dataFactory,
-        DataObjectHelper $dataObjectHelper,
         ResourceModel $resource,
         Collection $collection,
-        DirectoryList $directoryList,
+        private readonly DirectoryList $directoryList,
         array $data = []
     ) {
-        $this->dataFactory = $dataFactory;
-        $this->dataObjectHelper = $dataObjectHelper;
-        $this->directoryList = $directoryList;
         parent::__construct($context, $registry, $resource, $collection, $data);
-    }
-
-    /**
-     * Retrieves Invoice model with Invoice data
-     *
-     * @return DataInterface
-     */
-    public function getDataModel()
-    {
-        $feed = $this->getData();
-        $feedObject = $this->dataFactory->create();
-        $this->dataObjectHelper->populateWithArray(
-            $feedObject,
-            $feed,
-            DataInterface::class
-        );
-
-        return $feedObject;
     }
 
     /**
@@ -173,22 +133,6 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
     /**
      * @inheritDoc
      */
-    public function getDownloadAt(): string
-    {
-        return (string)$this->getData(self::DOWNLOADED_AT);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function setDownloadAt(string $downloadAt): DataInterface
-    {
-        return $this->setData(self::DOWNLOADED_AT, $downloadAt);
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function getFilename(): ?string
     {
         if ($filename = $this->getData(self::FILENAME)) {
@@ -212,38 +156,6 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
     /**
      * @inheritDoc
      */
-    public function getWebhookUrl(): ?string
-    {
-        return $this->getData(self::WEBHOOK_URL);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function setWebhookUrl(string $url): DataInterface
-    {
-        return $this->setData(self::WEBHOOK_URL, $url);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getResponse(): string
-    {
-        return (string)$this->getData(self::RESPONSE);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getSentToPlatform(): bool
-    {
-        return (bool)$this->getData(self::SENT_TO_PLATFORM);
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function getType(): int
     {
         return (int)$this->getData(self::TYPE);
@@ -260,22 +172,6 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
     /**
      * @inheritDoc
      */
-    public function setResponse(string $response): DataInterface
-    {
-        return $this->setData(self::RESPONSE, $response);
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function setSentToPlatform(bool $sentToPlatform): DataInterface
-    {
-        return $this->setData(self::SENT_TO_PLATFORM, $sentToPlatform);
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function getCategories(): bool
     {
         return (bool)$this->getData(self::CATEGORIES);
@@ -286,7 +182,7 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
      */
     public function setCategories(bool $categories): DataInterface
     {
-        return $this->setData($categories, self::CATEGORIES);
+        return $this->setData(self::CATEGORIES, $categories);
     }
 
     /**
@@ -302,7 +198,7 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
      */
     public function setCmsPages(bool $cmsPages): DataInterface
     {
-        return $this->setData($cmsPages, self::CMS_PAGES);
+        return $this->setData(self::CMS_PAGES, $cmsPages);
     }
 
     /**
@@ -318,6 +214,6 @@ class DataModel extends AbstractModel implements ExtensibleDataInterface, DataIn
      */
     public function setProducts(bool $products): DataInterface
     {
-        return $this->setData($products, self::PRODUCTS);
+        return $this->setData(self::PRODUCTS, $products);
     }
 }
