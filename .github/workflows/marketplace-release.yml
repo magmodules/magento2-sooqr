@@ -302,8 +302,9 @@ jobs:
           echo "FILE_UPLOAD_ID=$FILE_UPLOAD_ID" >> "$GITHUB_ENV"
           echo "Upload ID: $FILE_UPLOAD_ID"
 
-          # Packages are only accepted once the malware scan has passed
-          for i in $(seq 1 30); do
+          # Packages are only accepted once the malware scan has passed. Adobe's scan queue can
+          # hold an upload for well over 5 minutes, so wait up to 30.
+          for i in $(seq 1 90); do
             STATUS=$(curl -sS --fail-with-body -H "Authorization: Bearer $EQP_TOKEN" \
               "$EQP_BASE_URL/rest/v1/files/uploads/$FILE_UPLOAD_ID" \
               | jq -r 'if type == "array" then .[0] else . end | .malware_status')
@@ -313,9 +314,9 @@ jobs:
               pass|passed) exit 0 ;;
               fail|failed) echo "::error::Malware scan failed"; exit 1 ;;
             esac
-            sleep 10
+            sleep 20
           done
-          echo "::error::Malware scan did not finish in time"
+          echo "::error::Malware scan did not finish in time (still $STATUS after 30 minutes)"
           exit 1
 
       - name: Submit package
