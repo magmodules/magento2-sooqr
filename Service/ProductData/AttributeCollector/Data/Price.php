@@ -18,7 +18,7 @@ use Magento\Framework\Data\Collection\AbstractDb;
 use Magento\Framework\Stdlib\DateTime\TimezoneInterface;
 use Magento\GroupedProduct\Model\Product\Type\Grouped;
 use Magento\Store\Api\Data\StoreInterface;
-use Magento\Store\Model\StoreManagerInterface;
+use Magento\Store\Model\Store;
 
 /**
  * Service class for price data
@@ -29,112 +29,112 @@ class Price
     public const REQUIRE = [
         'products',
         'grouped_price_type',
-        'bundle_price_type'
+        'bundle_price_type',
+        'configurable_price_type'
     ];
 
     /**
-     * @var CatalogPrice
+     * The price columns come out of the index as numeric strings as often as floats; they are cast
+     * where they are read, so everything downstream can count on a float.
      */
-    private $commonPriceModel;
-    /**
-     * @var RuleFactory
-     */
-    private $resourceRuleFactory;
-    /**
-     * @var CatalogHelper
-     */
-    private $catalogHelper;
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-    /**
-     * @var TimezoneInterface
-     */
-    private $localeDate;
-    /**
-     * @var CollectionFactory
-     */
-    private $collectionFactory;
+    private ?float $price = null;
 
-    private $price = null;
-    private $finalPrice = null;
-    private $specialPrice = null;
-    private $salesPrice = null;
+    private ?float $finalPrice = null;
+
+    private ?float $specialPrice = null;
+
+    private ?float $salesPrice = null;
+
+    /** @var float|false|null getRulePrice() answers false when no catalog rule applies */
     private $rulePrice = null;
-    private $minPrice = null;
-    private $maxPrice = null;
-    private $totalPrice = null;
-    private $websiteId = null;
-    private $taxClasses = [];
-    private $bundlePriceType = null;
-    private $groupedPriceType = null;
-    private $products = null;
+
+    private ?float $minPrice = null;
+
+    private ?float $maxPrice = null;
+
+    private ?float $totalPrice = null;
+
+    private ?int $websiteId = null;
+
+    private ?string $currecy = null;
+
+    /**
+     * The amount the tax percentage of a tax class is read from. Magento answers in cents, so on
+     * this amount a rate keeps three decimals: 8.875% reads as 10887.50.
+     */
+    private const TAX_PROBE = 10000.0;
+
+    /** @var array<int, array<int, float>> tax class => amount in cents => that amount including tax */
+    private array $taxClasses = [];
+
+    private ?string $bundlePriceType = null;
+
+    private ?string $groupedPriceType = null;
+
+    private ?string $configurablePriceType = null;
+
+    private ?Collection $products = null;
+    /** @var array<int, float> configurable entity id => cheapest final price among its buyable variants */
+    private array $cheapestVariantPrices = [];
 
     public function __construct(
-        CatalogPrice $commonPriceModel,
-        RuleFactory $resourceRuleFactory,
-        CatalogHelper $catalogHelper,
-        StoreManagerInterface $storeManager,
-        TimezoneInterface $localeDate,
-        CollectionFactory $collectionFactory
+        private readonly CatalogPrice $commonPriceModel,
+        private readonly RuleFactory $resourceRuleFactory,
+        private readonly CatalogHelper $catalogHelper,
+        private readonly TimezoneInterface $localeDate,
+        private readonly CollectionFactory $collectionFactory
     ) {
-        $this->commonPriceModel = $commonPriceModel;
-        $this->resourceRuleFactory = $resourceRuleFactory;
-        $this->catalogHelper = $catalogHelper;
-        $this->storeManager = $storeManager;
-        $this->localeDate = $localeDate;
-        $this->collectionFactory = $collectionFactory;
     }
 
     /**
      * @param array $productIds
-     *
+     * @param StoreInterface $store
      * @param string $groupedPriceType options: min, max, total
      * @param string $bundlePriceType options: min, max, total
-     * @param int $storeId
+     * @param string $configurablePriceType options: min, max
      * @return array
      */
     public function execute(
-        array $productIds = [],
+        array $productIds,
+        StoreInterface $store,
         string $groupedPriceType = '',
         string $bundlePriceType = '',
-        int $storeId = 0
+        string $configurablePriceType = ''
     ): array {
-        $store = $this->getStore((int)$storeId);
-        $this->websiteId = $store->getWebsiteId();
+        $this->currecy = $store->getDefaultCurrencyCode();
+        $this->websiteId = (int)$store->getWebsiteId();
         $this->taxClasses = [];
-
-        $this->setData('products', $this->getProductData($productIds));
-        $this->setData('grouped_price_type', $groupedPriceType);
-        $this->setData('bundle_price_type', $bundlePriceType);
+        $this->products = $this->getProductData($productIds, (int)$store->getId());
+        $this->cheapestVariantPrices = $this->loadCheapestVariantPrices($productIds);
+        $this->groupedPriceType = $groupedPriceType;
+        $this->bundlePriceType = $bundlePriceType;
+        $this->configurablePriceType = $configurablePriceType;
+        // Fallback to 1 when no exchange rate is set, otherwise every price becomes 0.
+        // The resource model hands the rate back as a numeric string.
+        $rate = (float)($store->getBaseCurrency()->getRate($this->currecy) ?: 1);
 
         foreach ($this->products as $product) {
+            // Every price lives in a property of this class, and the per-type setters return early
+            // when a product has no price to resolve (an unsalable configurable, for one). Without
+            // this reset those properties still hold the previous product's figures, so such a
+            // product was published with the price of whichever product came before it in the batch.
+            $this->resetPrices();
             $this->setPrices($product, $this->groupedPriceType, $this->bundlePriceType);
 
-            if (array_key_exists((int)$product->getTaxClassId(), $this->taxClasses)) {
-                $percent = $this->taxClasses[(int)$product->getTaxClassId()];
-            } else {
-                $priceInclTax = $this->processPrice($product, (float)$this->price, $store);
-                $percent = $this->price == 0 ? 1 : round($priceInclTax / $this->price, 2);
-                if ($percent !== 1) {
-                    $this->taxClasses[(int)$product->getTaxClassId()] = $percent;
-                }
-            }
-
             $result[$product->getId()] = [
-                'price' => $percent * $this->price,
-                'price_ex' => $this->price,
-                'final_price' => $this->finalPrice ? $percent * $this->finalPrice : null,
-                'final_price_ex' => $this->finalPrice,
-                'sales_price' => $this->salesPrice ? $percent * $this->salesPrice : null,
-                'min_price' => $this->minPrice ? $percent * $this->minPrice : null,
-                'max_price' => $this->maxPrice ? $percent * $this->maxPrice : null,
-                'special_price' => $this->specialPrice ? $percent * $this->specialPrice : null,
-                'total_price' => $this->totalPrice ? $percent * $this->totalPrice : null,
+                'price' => $this->withTax($this->price, $product, $store, $rate),
+                'price_ex' => $this->round($this->price * $rate),
+                'final_price' => $this->withTax($this->finalPrice, $product, $store, $rate),
+                'final_price_ex' => $this->round($this->finalPrice * $rate),
+                'sales_price' => $this->withTax($this->salesPrice, $product, $store, $rate),
+                'min_price' => $this->withTax($this->minPrice, $product, $store, $rate),
+                'max_price' => $this->withTax($this->maxPrice, $product, $store, $rate),
+                'special_price' => $this->withTax($this->specialPrice, $product, $store, $rate),
+                'total_price' => $this->withTax($this->totalPrice, $product, $store, $rate),
                 'sales_date_range' => $this->getSpecialPriceDateRang($product),
                 'discount_perc' => $this->getDiscountPercentage(),
-                'tax' => abs(1 - $percent) * 100
+                'tax' => abs($this->getTaxPrice($product, self::TAX_PROBE, $store) / self::TAX_PROBE - 1) * 100,
+                'currency' => $this->currecy
             ];
         }
 
@@ -142,50 +142,36 @@ class Price
     }
 
     /**
-     * @param int $storeId
-     * @return StoreInterface|null
+     * Clear the per-product price state, so nothing carries over from the previous product.
      */
-    private function getStore(int $storeId = 0): ?StoreInterface
+    private function resetPrices(): void
     {
-        try {
-            return $this->storeManager->getStore($storeId);
-        } catch (Exception $exception) {
-            return null;
-        }
-    }
-
-    /**
-     * @param string $type
-     * @param mixed $data
-     */
-    public function setData($type, $data)
-    {
-        if (!$data) {
-            return;
-        }
-        switch ($type) {
-            case 'products':
-                $this->products = $data;
-                break;
-            case 'grouped_price_type':
-                $this->groupedPriceType = $data;
-                break;
-            case 'bundle_price_type':
-                $this->bundlePriceType = $data;
-                break;
-        }
+        $this->price = null;
+        $this->finalPrice = null;
+        $this->specialPrice = null;
+        $this->salesPrice = null;
+        $this->rulePrice = null;
+        $this->minPrice = null;
+        $this->maxPrice = null;
+        $this->totalPrice = null;
     }
 
     /**
      * @param array $productIds
-     * @return Collection|AbstractDb
+     * @param int $storeId
+     * @return Collection
      */
-    private function getProductData(array $productIds = [])
+    private function getProductData(array $productIds = [], int $storeId = 0)
     {
-        $products = $this->collectionFactory->create()
-            ->addFieldToSelect(['price', 'special_price', 'tax_class_id', 'special_from_date', 'special_to_date'])
-            ->addFieldToFilter('entity_id', ['in' => $productIds]);
+        // Step by step rather than chained: the collection's own methods are declared to return
+        // the abstract parent, which does not know addStoreFilter().
+        $products = $this->collectionFactory->create();
+        $products->addFieldToSelect(['price', 'special_price', 'tax_class_id', 'special_from_date', 'special_to_date']);
+        $products->addFieldToFilter('entity_id', ['in' => $productIds]);
+        $products->addStoreFilter($storeId);
+        $products->setStoreId($storeId);
 
+        // Join the price attributes
         $products->getSelect()->joinLeft(
             ['price_index' => $products->getTable('catalog_product_index_price')],
             join(
@@ -196,7 +182,7 @@ class Price
                     'price_index.customer_group_id = 0'
                 ]
             ),
-            ['final_price', 'min_price', 'max_price', 'price_index_price' => 'price']
+            ['final_price', 'min_price', 'max_price', 'price']
         );
 
         return $products;
@@ -211,7 +197,7 @@ class Price
     {
         switch ($product->getTypeId()) {
             case 'configurable':
-                $this->setConfigurablePrices($product);
+                $this->setConfigurablePrices($product, $this->configurablePriceType);
                 break;
             case 'grouped':
                 $this->setGroupedPrices($product, $groupedPriceType);
@@ -223,6 +209,11 @@ class Price
                 $this->setSimplePrices($product);
                 break;
         }
+
+        $this->price = $this->round($this->price);
+        $this->finalPrice = $this->round($this->finalPrice);
+        $this->salesPrice = $this->round($this->salesPrice);
+        $this->minPrice = $this->round($this->minPrice);
 
         $this->rulePrice = $this->getRulePrice($product);
 
@@ -258,8 +249,9 @@ class Price
 
     /**
      * @param Product $product
+     * @param string|null $configurablePriceType
      */
-    private function setConfigurablePrices(Product $product): void
+    private function setConfigurablePrices(Product $product, ?string $configurablePriceType = null): void
     {
         /**
          * Check if config has a final_price (data catalog_product_index_price)
@@ -269,15 +261,93 @@ class Price
             return;
         }
 
-        $this->price = $product->getData('price');
-        $this->finalPrice = $product->getData('final_price');
-        $this->specialPrice = $product->getData('special_price');
-        $this->minPrice = $product['min_price'] >= 0 ? $product['min_price'] : null;
-        $this->maxPrice = $product['max_price'] >= 0 ? $product['max_price'] : null;
+        $this->price = $this->toPrice($product->getData('price'));
+        $this->finalPrice = $this->toPrice($product->getData('final_price'));
+        $this->specialPrice = $this->toPrice($product->getData('special_price'));
+        $this->minPrice = $product['min_price'] >= 0 ? $this->toPrice($product['min_price']) : null;
+        $this->maxPrice = $product['max_price'] >= 0 ? $this->toPrice($product['max_price']) : null;
 
-        if ($this->minPrice && $this->minPrice < $this->finalPrice) {
+        if ($configurablePriceType === 'min' && $this->minPrice !== null) {
+            $this->price = $this->minPrice;
             $this->finalPrice = $this->minPrice;
+            return;
         }
+
+        if ($configurablePriceType === 'max' && $this->maxPrice !== null) {
+            $this->price = $this->maxPrice;
+            $this->finalPrice = $this->maxPrice;
+            return;
+        }
+
+        // Without an explicit choice the parent takes the price a customer can actually pay for
+        // the cheapest variant, which is what the store page shows and what Magento's own price
+        // model resolves. Neither index column answers that on its own. min_price can sit below
+        // every variant: with a catalog price rule on a configurable, a 35.00 product indexes as
+        // final 28.00 and min 21.00 while all variants cost 28.00. final_price can sit above
+        // them: with the discount on the variants, the same product indexes as final 35.00 while
+        // the cheapest variant costs 28.00. Both cases published a price nothing sells for.
+        $variantPrice = $this->getCheapestVariantPrice($product);
+        if ($variantPrice !== null) {
+            $this->finalPrice = $variantPrice;
+        }
+    }
+
+    /**
+     * Cheapest final price among the variants a customer can buy, or null when a configurable has
+     * no salable variant at all.
+     *
+     * @param Product $product
+     * @return float|null
+     */
+    private function getCheapestVariantPrice(Product $product): ?float
+    {
+        return $this->cheapestVariantPrices[(int)$product->getId()] ?? null;
+    }
+
+    /**
+     * One query per batch for the cheapest buyable variant of every configurable in it. The price
+     * index already holds each variant's final price with catalog rules and special prices applied
+     * for the website; the stock status keeps the variants nobody can buy out. Loading every
+     * variant per parent did the same in PHP and cost about 7 ms per configurable.
+     *
+     * @param int[] $productIds
+     * @return array<int, float> configurable entity id => price
+     */
+    private function loadCheapestVariantPrices(array $productIds): array
+    {
+        if (empty($productIds) || $this->products === null) {
+            return [];
+        }
+
+        $connection = $this->products->getConnection();
+        $linkField = $this->products->getProductEntityMetadata()->getLinkField();
+        $select = $connection->select()
+            ->from(['cpr' => $this->products->getTable('catalog_product_relation')], [])
+            ->join(
+                ['parent' => $this->products->getTable('catalog_product_entity')],
+                'parent.' . $linkField . ' = cpr.parent_id AND parent.type_id = \'configurable\'',
+                ['parent_id' => 'parent.entity_id']
+            )
+            ->join(
+                ['price_index' => $this->products->getTable('catalog_product_index_price')],
+                'price_index.entity_id = cpr.child_id AND price_index.website_id = ' . (int)$this->websiteId
+                . ' AND price_index.customer_group_id = 0',
+                ['final_price' => new \Zend_Db_Expr('MIN(price_index.final_price)')]
+            )
+            ->join(
+                ['stock' => $this->products->getTable('cataloginventory_stock_status')],
+                'stock.product_id = cpr.child_id AND stock.stock_status = 1',
+                []
+            )
+            ->where('parent.entity_id IN (?)', $productIds)
+            ->group('parent.entity_id');
+
+        $prices = [];
+        foreach ($connection->fetchPairs($select) as $parentId => $price) {
+            $prices[(int)$parentId] = (float)$price;
+        }
+
+        return $prices;
     }
 
     /**
@@ -290,7 +360,7 @@ class Price
         $maxPrice = null;
         $totalPrice = null;
 
-        /* @var $typeInstance Grouped */
+        /** @var Grouped $typeInstance */
         $typeInstance = $product->getTypeInstance();
         $subProducts = $typeInstance->getAssociatedProducts($product);
 
@@ -315,9 +385,9 @@ class Price
             }
         }
 
-        $this->minPrice = $product['min_price'] >= 0 ? $product['min_price'] : $minPrice;
-        $this->maxPrice = $product['max_price'] >= 0 ? $product['max_price'] : $maxPrice;
-        $this->totalPrice = $totalPrice;
+        $this->minPrice = $this->toPrice($product['min_price'] >= 0 ? $product['min_price'] : $minPrice);
+        $this->maxPrice = $this->toPrice($product['max_price'] >= 0 ? $product['max_price'] : $maxPrice);
+        $this->totalPrice = $this->toPrice($totalPrice);
 
         if ($groupedPriceType == 'max') {
             $this->price = $this->maxPrice;
@@ -359,27 +429,42 @@ class Price
      */
     private function setSimplePrices(Product $product)
     {
-        $this->price = $product->getData('price_index_price') != 0
-            ? $product->getData('price_index_price')
-            : $product->getData('price');
+        $this->price = (float)$product->getData('price') !== 0.0
+            ? $this->toPrice($product->getData('price'))
+            : null;
 
-        $this->finalPrice = $product->getData('final_price') !== 0
-            ? $product->getData('final_price')
+        $this->finalPrice = (float)$product->getData('final_price') !== 0.0
+            ? $this->toPrice($product->getData('final_price'))
             : null;
 
         $this->specialPrice = $product->getData('special_price')
-            ? $product->getData('special_price')
-            : 0;
+            ? $this->toPrice($product->getData('special_price'))
+            : null;
 
-        $this->minPrice = $product['min_price'] >= 0 ? $product['min_price'] : null;
-        $this->maxPrice = $product['max_price'] >= 0 ? $product['max_price'] : null;
+        $this->minPrice = $product['min_price'] >= 0 ? $this->toPrice($product['min_price']) : null;
+        $this->maxPrice = $product['max_price'] >= 0 ? $this->toPrice($product['max_price']) : null;
+    }
+
+    private function round($price)
+    {
+        return $price ? round((float)$price, 2) : null;
+    }
+
+    /**
+     * A price column as a float, or null when there is no value to speak of.
+     *
+     * @param mixed $value
+     * @return float|null
+     */
+    private function toPrice($value): ?float
+    {
+        return $value === null || $value === '' ? null : (float)$value;
     }
 
     /**
      * Get special rule price from product
      *
      * @param Product $product
-     *
      * @return float
      */
     private function getRulePrice(Product $product): float
@@ -387,8 +472,8 @@ class Price
         try {
             $this->rulePrice = $this->resourceRuleFactory->create()->getRulePrice(
                 $this->localeDate->scopeDate(),
-                $this->websiteId,
-                '',
+                (int)$this->websiteId,
+                0,
                 $product->getId()
             );
         } catch (Exception $exception) {
@@ -396,39 +481,78 @@ class Price
         }
 
         if ($this->rulePrice !== null && $this->rulePrice !== false) {
-            $this->finalPrice = min($this->finalPrice, $this->rulePrice);
+            // getRulePrice() answers with whatever the adapter returns, which is a numeric string.
+            $this->rulePrice = (float)$this->rulePrice;
+            $this->finalPrice = $this->finalPrice === null
+                ? $this->rulePrice
+                : min($this->finalPrice, $this->rulePrice);
         }
 
         return (float)$this->rulePrice;
     }
 
     /**
-     * Get product price with or without tax
+     * A price in the store currency including tax, as the store page shows it.
+     *
+     * Converted first and taxed second, which is the order Magento prices a store in another
+     * currency in. A product without a price of its own publishes none.
+     *
+     * @param float|null $price
+     * @param Product $product
+     * @param StoreInterface $store
+     * @param float $rate exchange rate from the base to the store currency
+     * @return float|null
+     */
+    private function withTax(?float $price, Product $product, StoreInterface $store, float $rate): ?float
+    {
+        if ($this->price == 0.0) {
+            return null;
+        }
+
+        $converted = $this->round($price ? $price * $rate : null);
+
+        return $converted === null ? null : $this->round($this->getTaxPrice($product, $converted, $store));
+    }
+
+    /**
+     * An amount including tax, worked out by Magento itself: the call the store page makes, so the
+     * feed follows every tax setting and rounds where the store rounds.
+     *
+     * A factor per tax class does not: 49.50 * 1.21 is 59.894999999999996 as a float, which PHP
+     * 8.4 rounds to 59.89 where Magento adds 10.40 tax and shows 59.90. Asked once per tax class
+     * and amount in a batch, as the same prices come back product after product.
      *
      * @param Product $product
-     * @param float $price inputted product price
-     * @param StoreInterface|null $store
+     * @param float $price
+     * @param StoreInterface $store
      * @return float
      */
-    private function processPrice(Product $product, float $price, ?StoreInterface $store): float
+    private function getTaxPrice(Product $product, float $price, StoreInterface $store): float
     {
+        $taxClassId = (int)$product->getTaxClassId();
+        $cents = (int)round($price * 100);
 
-        return (float)$this->catalogHelper->getTaxPrice(
-            $product,
-            $price,
-            true,
-            null,
-            null,
-            null,
-            $store
-        );
+        if (!isset($this->taxClasses[$taxClassId][$cents])) {
+            // The helper takes a Store or a store id, not the interface Magento hands us here.
+            $storeArg = $store instanceof Store ? $store : (int)$store->getId();
+            $this->taxClasses[$taxClassId][$cents] = (float)$this->catalogHelper->getTaxPrice(
+                $product,
+                $price,
+                true,
+                null,
+                null,
+                null,
+                $storeArg
+            );
+        }
+
+        return $this->taxClasses[$taxClassId][$cents];
     }
 
     /**
      * Get product special price data range
      *
      * @param Product $product
-     *
      * @return string
      */
     private function getSpecialPriceDateRang(Product $product): string
@@ -437,13 +561,9 @@ class Price
             return '';
         }
 
-        if ($this->specialPrice != $this->finalPrice) {
-            return '';
-        }
-
         if ($product->getSpecialFromDate() && $product->getSpecialToDate()) {
-            $from = date('Y-m-d', strtotime($product->getSpecialFromDate()));
-            $to = date('Y-m-d', strtotime($product->getSpecialToDate()));
+            $from = date('Y-m-d\TH:i:s', strtotime($product->getSpecialFromDate()));
+            $to = date('Y-m-d\T23:59:59', strtotime($product->getSpecialToDate())); // Fix ending time
             return $from . '/' . $to;
         }
 
@@ -465,36 +585,5 @@ class Price
             }
         }
         return '0%';
-    }
-
-    /**
-     * @return string[]
-     */
-    public function getRequiredParameters(): array
-    {
-        return self::REQUIRE;
-    }
-
-    /**
-     * @param string $type
-     */
-    public function resetData(string $type = 'all')
-    {
-        if ($type == 'all') {
-            unset($this->products);
-            unset($this->groupedPriceType);
-            unset($this->bundlePriceType);
-        }
-        switch ($type) {
-            case 'products':
-                unset($this->products);
-                break;
-            case 'grouped_price_type':
-                unset($this->groupedPriceType);
-                break;
-            case 'bundle_price_type':
-                unset($this->bundlePriceType);
-                break;
-        }
     }
 }

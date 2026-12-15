@@ -1,22 +1,58 @@
 <?php
-declare(strict_types=1);
 /**
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
  *
- * @var $block Magmodules\Sooqr\Block\Adminhtml\System\Sooqr\Header
+ * @var \Magmodules\Sooqr\Block\Adminhtml\System\Sooqr\Header $block
+ * @var \Magento\Framework\Escaper $escaper
  */
 ?>
 <div class="sooqr-header">
-    <img src="https://spotler.com/wp-content/themes/spotler/resources/images/svg/logo.svg">
-    <p>The leading Site search optimization tool for your eCommerce.<br>
-        The visitors who use your internal Site Search are 5X more likely to buy, do not let them down with a poor
-        search experience.</p>
-    <a class="docs" target="_blank"
-       href="https://squeezely.atlassian.net/wiki/spaces/SG/pages/2607251474/Help+Center+EN">Documentation</a>
-    <a class="support" target="_blank" href="mailto:support@spotler.com">Support</a>
-    <a class="api" target="_blank" href="https://spotler.com/nl-nl/login">Get API Details</a>
+    <img src="https://spotler.com/wp-content/themes/spotler/resources/images/svg/logo.svg" alt="Spotler">
+    <p><?= $escaper->escapeHtml(__('The leading Site search optimization tool for your eCommerce.')) ?><br>
+        <?= $escaper->escapeHtml(__('The visitors who use your internal Site Search are 5X more likely to buy,')) ?>
+        <?= $escaper->escapeHtml(__('do not let them down with a poor search experience.')) ?></p>
+    <div class="mm-ui-header-actions">
+        <a class="docs" target="_blank"
+           href="https://squeezely.atlassian.net/wiki/spaces/SG/pages/2607251474/Help+Center+EN">
+            <?= $escaper->escapeHtml(__('Documentation')) ?></a>
+        <a class="support" target="_blank" href="mailto:support@spotler.com">
+            <?= $escaper->escapeHtml(__('Support')) ?></a>
+        <a class="api" target="_blank" href="https://spotler.com/nl-nl/login">
+            <?= $escaper->escapeHtml(__('Get API Details')) ?></a>
+        <?php if ($block->canRunSelftest()): ?>
+        <button id="mm-ui-button_test" title="<?= $escaper->escapeHtmlAttr(__('Run Self-test')) ?>"
+                type="button" class="action-default scalable">
+            <i class="mm-ui-icon__list-unordered-four">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                     stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375
+                           0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375
+                           0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375
+                           0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"/>
+                </svg>
+            </i>
+            <span><?= $escaper->escapeHtml(__('Run Self-test')) ?></span>
+        </button>
+        <?php endif; ?>
+    </div>
 </div>
 <div class="sooqr-header-developed">
-    <p>Development by <a href="https://www.magmodules.eu/" target="_blank">Magmodules</a></p>
+    <p><?= $escaper->escapeHtml(__('Development by')) ?>
+        <a href="https://www.magmodules.eu/" target="_blank">Magmodules</a></p>
 </div>
+
+<div id="mm-ui-result_test-modal" data-mm-ui-endpoind-url="<?= $escaper->escapeUrl($block->getSelftestUrl()) ?>">
+    <div id="mm-ui-result_test">
+        <ul class="result"></ul>
+    </div>
+</div>
+
+<script type="text/x-magento-init">
+    {
+        "*": {
+            "Magmodules_Sooqr/js/button-functions": {}
+        }
+    }
+</script>

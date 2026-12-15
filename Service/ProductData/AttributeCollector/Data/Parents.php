@@ -7,152 +7,96 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\ProductData\AttributeCollector\Data;
 
-use Exception;
-use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\EntityManager\MetadataPool;
 
 /**
- * Service class for retrieving parent products.
+ * Collects parent product data (such as configurable or grouped products) for given child products.
  */
-class Parents
+class Parents extends AbstractDataCollector
 {
-    private ResourceConnection $resource;
-    private string $linkField;
-    private ?int $statusAttributeId = null;
 
-    /**
-     * Constructor.
-     *
-     * @param ResourceConnection $resource
-     * @param MetadataPool $metadataPool
-     * @throws Exception
-     */
-    public function __construct(
-        ResourceConnection $resource,
-        MetadataPool $metadataPool
-    ) {
-        $this->resource = $resource;
-        $this->linkField = $metadataPool->getMetadata(ProductInterface::class)->getLinkField();
+    public function execute(
+        array $productIds,
+        bool $excludeDisabled,
+        int $storeId,
+        bool $allProducts = false
+    ): array {
+        return $this->collectParentsData($productIds, $excludeDisabled, $storeId, $allProducts);
     }
 
     /**
-     * Execute parent product collection.
+     * Collect parent product data for given child product IDs.
      *
-     * @param array $entityIds Array of product IDs.
+     * @param array<int> $productIds List of child product IDs to search for.
      * @param bool $excludeDisabled Whether to exclude disabled parent products.
-     * @return array[]
+     * @param int $storeId Store ID used for visibility filtering.
+     * @param bool $allProducts Map the whole catalogue and ignore $productIds.
+     * @return array<int, array<int, string>> Mapping of child entity IDs to parent entity IDs and their type_id.
+     *     cpr.parent_id is the parent's row_id, which Commerce staging moves away from its entity_id; the
+     *     parent's entity_id comes from the entity table.
      */
-    public function execute(array $entityIds = [], bool $excludeDisabled = true): array
-    {
-        $this->statusAttributeId = $this->fetchStatusAttributeId();
-
-        return empty($entityIds)
-            ? $this->collectAllParents($excludeDisabled)
-            : $this->collectParents($entityIds, $excludeDisabled);
-    }
-
-    /**
-     * Get all parent product IDs.
-     *
-     * @param bool $excludeDisabled Whether to exclude disabled parent products.
-     * @return array[]
-     */
-    private function collectAllParents(bool $excludeDisabled): array
-    {
-        $connection = $this->resource->getConnection();
+    private function collectParentsData(
+        array $productIds,
+        bool $excludeDisabled,
+        int $storeId,
+        bool $allProducts = false
+    ): array {
         $result = [];
 
+        $connection = $this->resource->getConnection();
         $cprTable = $this->resource->getTableName('catalog_product_relation');
         $cpeTable = $this->resource->getTableName('catalog_product_entity');
         $cpeiTable = $this->resource->getTableName('catalog_product_entity_int');
+        $cpwTable = $this->resource->getTableName('catalog_product_website');
+        $websiteId = ($store = $this->getStoreById($storeId)) ? $store->getWebsiteId() : 0;
+
+        $notVisibleIds = $this->getNotVisibleProductIds($storeId);
 
         $select = $connection->select()
-            ->from(['cpr' => $cprTable], ['child_id', 'parent_id'])
+            ->from(['cpr' => $cprTable], ['child_id' => 'cpr.child_id'])
             ->join(
                 ['cpe' => $cpeTable],
                 "cpe.{$this->linkField} = cpr.parent_id",
-                ['type_id' => new \Zend_Db_Expr("COALESCE(cpe.type_id, 'simple')")]
-            );
+                [
+                    'parent_id' => 'cpe.entity_id',
+                    'type_id' => new \Zend_Db_Expr("COALESCE(cpe.type_id, 'simple')"),
+                ]
+            )->join(
+                ['cpw' => $cpwTable],
+                "cpw.product_id = cpe.entity_id",
+                []
+            )->where('cpw.website_id = ?', $websiteId);
 
-        if ($excludeDisabled && $this->statusAttributeId) {
+        // A feed run passes the ids it is building; a caller that wants the catalogue-wide parent
+        // map asks for it, rather than an empty list quietly meaning "everything".
+        if (!$allProducts) {
+            $select->where('cpr.child_id IN (?)', $productIds);
+        }
+
+        if (!empty($notVisibleIds)) {
+            $select->where('cpr.parent_id NOT IN (?)', $notVisibleIds);
+        }
+
+        if ($excludeDisabled && $this->getStatusAttributeId()) {
             $select->join(
                 ['cpei' => $cpeiTable],
-                "cpei.{$this->linkField} = cpe.{$this->linkField} AND cpei.attribute_id = {$this->statusAttributeId}",
+                sprintf(
+                    'cpei.%1$s = cpe.%1$s AND cpei.attribute_id = %2$d',
+                    $this->linkField,
+                    $this->getStatusAttributeId()
+                ),
                 []
             )->where('cpei.value = ?', Status::STATUS_ENABLED);
         }
 
         foreach ($connection->fetchAll($select) as $item) {
-            $result[$item['child_id']][$item['parent_id']] = $item['type_id'];
+            $childId = $item['child_id'];
+            $parentId = $item['parent_id'];
+            if ($parentId !== null && $childId !== null) {
+                $result[$childId][$parentId] = $item['type_id'];
+            }
         }
 
         return $result;
-    }
-
-    /**
-     * Get parent product IDs for a specific list of entities.
-     *
-     * @param array $entityIds Array of product IDs.
-     * @param bool $excludeDisabled Whether to exclude disabled parent products.
-     * @return array[]
-     */
-    private function collectParents(array $entityIds, bool $excludeDisabled): array
-    {
-        $connection = $this->resource->getConnection();
-        $result = [];
-
-        $cprTable = $this->resource->getTableName('catalog_product_relation');
-        $cpeTable = $this->resource->getTableName('catalog_product_entity');
-        $cpeiTable = $this->resource->getTableName('catalog_product_entity_int');
-
-        $select = $connection->select()
-            ->from(['cpr' => $cprTable], ['child_id', 'parent_id'])
-            ->join(
-                ['cpe' => $cpeTable],
-                "cpe.{$this->linkField} = cpr.parent_id",
-                ['type_id' => new \Zend_Db_Expr("COALESCE(cpe.type_id, 'simple')")]
-            )
-            ->where('cpr.child_id IN (?)', $entityIds);
-
-        if ($excludeDisabled && $this->statusAttributeId) {
-            $select->join(
-                ['cpei' => $cpeiTable],
-                "cpei.{$this->linkField} = cpe.{$this->linkField} AND cpei.attribute_id = {$this->statusAttributeId}",
-                []
-            )->where('cpei.value = ?', Status::STATUS_ENABLED);
-        }
-
-        foreach ($connection->fetchAll($select) as $item) {
-            $result[$item['child_id']][$item['parent_id']] = $item['type_id'];
-        }
-
-        return $result;
-    }
-
-    /**
-     * Fetch the `status` attribute ID for products.
-     *
-     * @return int|null
-     */
-    private function fetchStatusAttributeId(): ?int
-    {
-        $connection = $this->resource->getConnection();
-        $eavTable = $this->resource->getTableName('eav_attribute');
-        $entityTypeTable = $this->resource->getTableName('eav_entity_type');
-
-        return (int) $connection->fetchOne(
-            $connection->select()
-                ->from(['ea' => $eavTable], ['attribute_id'])
-                ->join(
-                    ['et' => $entityTypeTable],
-                    'ea.entity_type_id = et.entity_type_id',
-                    []
-                )
-                ->where('et.entity_type_code = ?', 'catalog_product')
-                ->where('ea.attribute_code = ?', 'status')
-                ->limit(1)
-        ) ?: null;
     }
 }

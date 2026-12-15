@@ -3,6 +3,7 @@
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
  */
+declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Setup\Patch\Data;
 
@@ -15,7 +16,6 @@ use Magento\Framework\Setup\Patch\DataPatchInterface;
  */
 class UpdateConfigPaths implements DataPatchInterface
 {
-
     public const PATH_UPDATES = [
         'magmodules_sooqr/general/enable' => 'sooqr_general/general/enable',
         'magmodules_sooqr/implementation/account_id' => 'sooqr_general/credentials/account_id',
@@ -73,25 +73,10 @@ class UpdateConfigPaths implements DataPatchInterface
         'magmodules_sooqr/implementation/add_to_cart_wishlist' => 'sooqr_search/frontend/add_to_wishlist',
     ];
 
-    /**
-     * @var CollectionFactory
-     */
-    private $configReaderFactory;
-    /**
-     * @var Config
-     */
-    private $configResource;
-
-    /**
-     * @param CollectionFactory $configReaderFactory
-     * @param Config $configResource
-     */
     public function __construct(
-        CollectionFactory $configReaderFactory,
-        Config $configResource
+        private readonly CollectionFactory $configReaderFactory,
+        private readonly Config $configResource
     ) {
-        $this->configReaderFactory = $configReaderFactory;
-        $this->configResource = $configResource;
     }
 
     /**
@@ -105,7 +90,7 @@ class UpdateConfigPaths implements DataPatchInterface
     /**
      * @inheritdoc
      */
-    public function apply()
+    public function apply(): self
     {
         foreach (self::PATH_UPDATES as $pathOld => $pathNew) {
             $collection = $this->configReaderFactory->create()->addFieldToFilter('path', [

@@ -7,49 +7,32 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\ProductData;
 
-use Magento\Catalog\Api\Data\CategoryInterface;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\EntityManager\MetadataPool;
+use Magento\Store\Api\Data\StoreInterface;
+use Magento\Store\Api\StoreRepositoryInterface;
 
 class Data
 {
-
-    private AttributeCollector\Data\AttributeMapper $attributeMapper;
-    private AttributeCollector\Data\Url $url;
-    private AttributeCollector\Data\Category $category;
-    private AttributeCollector\Data\Stock $stock;
-    private AttributeCollector\Data\Price $price;
-    private AttributeCollector\Data\Rating $rating;
-    private AttributeCollector\Data\SuperAttribute $superAttribute;
-    private ResourceConnection $resourceConnection;
-
-    private string $linkField;
     private array $entityIds = [];
     private int $storeId = 0;
-    private array $rowIds = [];
     private array $productIds = [];
     private array $extraParameters = [];
+    private StoreInterface $store;
 
     public function __construct(
-        AttributeCollector\Data\AttributeMapper $attributeMapper,
-        AttributeCollector\Data\Url $url,
-        AttributeCollector\Data\Category $category,
-        AttributeCollector\Data\Stock $stock,
-        AttributeCollector\Data\Price $price,
-        AttributeCollector\Data\Rating $rating,
-        AttributeCollector\Data\SuperAttribute $superAttribute,
-        ResourceConnection $resourceConnection,
-        MetadataPool $metadataPool
+        private readonly StoreRepositoryInterface $storeRepository,
+        private readonly AttributeCollector\Data\AttributeMapper $attributeMapper,
+        private readonly AttributeCollector\Data\Url $url,
+        private readonly AttributeCollector\Data\Category $category,
+        private readonly AttributeCollector\Data\Stock $stock,
+        private readonly AttributeCollector\Data\Price $price,
+        private readonly AttributeCollector\Data\Rating $rating,
+        private readonly AttributeCollector\Data\SuperAttribute $superAttribute,
+        private readonly AttributeCollector\Data\VariantOption $variantOption,
+        private readonly AttributeCollector\Data\RelatedProduct $relatedProduct,
+        private readonly AttributeCollector\Data\PopularityRank $popularityRank,
+        private readonly AttributeCollector\Data\ItemGroup $itemGroup,
+        private readonly AttributeCollector\Data\Image $image
     ) {
-        $this->attributeMapper = $attributeMapper;
-        $this->url = $url;
-        $this->category = $category;
-        $this->stock = $stock;
-        $this->price = $price;
-        $this->superAttribute = $superAttribute;
-        $this->rating = $rating;
-        $this->resourceConnection = $resourceConnection;
-        $this->linkField = $metadataPool->getMetadata(CategoryInterface::class)->getLinkField();
     }
 
     /**
@@ -59,49 +42,47 @@ class Data
      * @param array $attributeMap Mapping of attributes to collect.
      * @param array $extraParameters Additional parameters for processing.
      * @param int $storeId Store ID context.
-     * @return array Collected product data.
+     * @return array Product data keyed by the product_id
      */
-    public function execute(array $entityIds, array $attributeMap, array $extraParameters, int $storeId = 0): array
-    {
+    public function execute(
+        array $entityIds,
+        array $attributeMap,
+        array $extraParameters,
+        int $storeId = 0,
+        array $rowIds = []
+    ): array {
         if (empty($entityIds)) {
             return [];
         }
 
         $this->entityIds = $entityIds;
         $this->storeId = $storeId;
+        $store = $this->getStore();
+        if ($store === null) {
+            return [];
+        }
+
+        $this->store = $store;
+
         $this->extraParameters = $extraParameters;
-        $this->rowIds = $this->getRowsIds($entityIds);
-        $this->productIds = array_flip($this->rowIds);
+        $this->productIds = array_flip($rowIds);
 
         $data = [];
-
         $this->mergeAttributeData($data, $attributeMap);
         $this->mergeUrlData($data);
         $this->mergeCategoryData($data);
         $this->mergeStockData($data);
         $this->mergePriceData($data);
         $this->mergeSuperAttributeData($data);
+        $this->mergeVariantOptionData($data);
+        $this->mergeRelatedProductData($data);
+        $this->mergePopularityRankData($data);
         $this->mergeRatingData($data);
+        $this->mergeItemGroupIds($data);
+        $this->mergeImageData($data);
 
+        ksort($data);
         return $data;
-    }
-
-    /**
-     * Get row IDs for the provided entity IDs.
-     *
-     * @param array $entityIds Product entity IDs.
-     * @return array Mapped row IDs with entity IDs as keys.
-     */
-    private function getRowsIds(array $entityIds): array
-    {
-        $connection = $this->resourceConnection->getConnection();
-        $table = $this->resourceConnection->getTableName('catalog_product_entity');
-
-        $select = $connection->select()
-            ->from($table, ['entity_id', $this->linkField])
-            ->where("{$this->linkField} IN (?)", $entityIds);
-
-        return $connection->fetchPairs($select);
     }
 
     /**
@@ -113,14 +94,16 @@ class Data
      */
     private function mergeAttributeData(array &$data, array $attributeMap): void
     {
-        $result = $this->attributeMapper->execute($this->entityIds, $attributeMap, 'catalog_product', $this->storeId);
-
+        $result = $this->attributeMapper->execute($this->entityIds, $this->store, $attributeMap, 'catalog_product');
         foreach ($attributeMap as $targetCode => $attributeCode) {
             if (!isset($result[$attributeCode])) {
                 continue;
             }
             foreach ($result[$attributeCode] as $entityId => $value) {
-                $data[$entityId][$targetCode] = $value;
+                $productId = $this->productIds[$entityId] ?? null;
+                if ($productId) {
+                    $data[$productId][$targetCode] = $value;
+                }
             }
         }
     }
@@ -133,10 +116,22 @@ class Data
      */
     private function mergeUrlData(array &$data): void
     {
-        $result = $this->url->execute($this->entityIds, 'product', $this->storeId);
+        $result = $this->url->execute($this->entityIds, 'product', $this->store, $this->productIds);
 
-        foreach ($result as $urlEntityId => $url) {
-            $data[$urlEntityId]['url'] = $url;
+        foreach ($result as $productId => $url) {
+            if (!isset($data[$productId])) {
+                $data[$productId] = [];
+            }
+            $data[$productId]['url'] = $url;
+        }
+
+        // Marked rather than detected later from the shape of the URL: the collector is the only
+        // place that knows a rewrite was missing, and the id pattern it falls back on is a link
+        // that 404s for every product that is not visible on its own.
+        foreach ($this->url->getIdsWithoutRewrite() as $productId) {
+            if (isset($data[$productId])) {
+                $data[$productId]['url_is_fallback'] = true;
+            }
         }
     }
 
@@ -148,10 +143,13 @@ class Data
      */
     private function mergeCategoryData(array &$data): void
     {
-        $result = $this->category->execute($this->productIds, $this->storeId, 'raw', $this->extraParameters);
+        $result = $this->category->execute($this->productIds, $this->store, 'raw', $this->extraParameters);
 
         foreach ($result as $productId => $categoryData) {
-            $data[$this->rowIds[$productId]]['category'] = $categoryData;
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId]['category'] = $categoryData;
         }
     }
 
@@ -167,14 +165,18 @@ class Data
             return;
         }
 
-        $result = $this->stock->execute($this->productIds, $this->storeId);
+        $result = $this->stock->execute($this->productIds, $this->store);
         $inventoryFields = array_merge(
             $this->extraParameters['stock']['inventory_fields'],
             ['qty', 'msi', 'salable_qty', 'reserved', 'is_in_stock']
         );
+        $inventoryFieldKeys = array_flip($inventoryFields);
 
         foreach ($result as $productId => $stockData) {
-            $data[$this->rowIds[$productId]] += array_intersect_key($stockData, array_flip($inventoryFields));
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId] += array_intersect_key($stockData, $inventoryFieldKeys);
         }
     }
 
@@ -188,13 +190,17 @@ class Data
     {
         $result = $this->price->execute(
             $this->productIds,
+            $this->store,
             $this->extraParameters['behaviour']['grouped']['price_logic'] ?? 'max',
             $this->extraParameters['behaviour']['bundle']['price_logic'] ?? 'min',
-            $this->storeId
+            $this->extraParameters['behaviour']['configurable']['price_logic'] ?? '',
         );
 
         foreach ($result as $productId => $priceData) {
-            $data[$this->rowIds[$productId]] += $priceData;
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId] += $priceData;
         }
     }
 
@@ -204,44 +210,177 @@ class Data
      * for parent products and merges them into the data array based on the
      * mapping of entity IDs to row IDs.
      *
-     * @param array $data Existing data array keyed by row ID.
+     * @param array $data Existing data array keyed by product_id.
      * @return void
      */
     private function mergeSuperAttributeData(array &$data): void
     {
-        if (empty($this->extraParameters['behaviour']['configurable']['add_super_attributes'])) {
+        $result = $this->superAttribute->execute(
+            $this->entityIds,
+            $this->storeId,
+            $this->extraParameters['filters']['feed_entity_ids'] ?? null
+        );
+
+        foreach ($result as $productId => $superAttributes) {
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId] += $superAttributes;
+        }
+    }
+
+    /**
+     * Merge Google Shopping "variant_option" pairs into the main result set.
+     * For each child product of a configurable, this attaches the name/value pairs
+     * (e.g. Color/Red, Size/M) derived from the parent's super attributes and the
+     * child's own attribute values, keyed by product_id.
+     *
+     * @param array $data Existing data array keyed by product_id.
+     * @return void
+     */
+    private function mergeVariantOptionData(array &$data): void
+    {
+        if (empty($this->extraParameters['advanced']['variant_option'])) {
             return;
         }
 
-        $result = $this->superAttribute->execute($this->entityIds, $this->storeId);
-        foreach ($result as $productId => $superAttributes) {
-            if (!isset($this->rowIds[$productId])) {
+        $result = $this->variantOption->execute($this->entityIds, $this->storeId);
+        foreach ($result as $productId => $variantOptions) {
+            if (!isset($data[$productId])) {
                 continue;
             }
-            $data[$this->rowIds[$productId]] += $superAttributes;
+            $data[$productId]['variant_option'] = $variantOptions;
+        }
+    }
+
+    /**
+     * Merge Magento's related products in as Google's related_product attribute.
+     *
+     * @param array $data Existing data array keyed by product_id.
+     * @return void
+     */
+    private function mergeRelatedProductData(array &$data): void
+    {
+        if (empty($this->extraParameters['advanced']['related_products'])) {
+            return;
+        }
+
+        $result = $this->relatedProduct->execute(
+            $this->entityIds,
+            (string)($this->extraParameters['advanced']['related_products_type'] ?? 'accessory')
+        );
+
+        foreach ($result as $entityId => $relatedProducts) {
+            $productId = $this->productIds[$entityId] ?? $entityId;
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId]['related_product'] = $relatedProducts;
+        }
+    }
+
+    /**
+     * Merge the popularity rank in, for the products that sold anything in the period.
+     *
+     * @param array $data Existing data array keyed by product_id.
+     * @return void
+     */
+    private function mergePopularityRankData(array &$data): void
+    {
+        if (empty($this->extraParameters['advanced']['popularity_rank'])) {
+            return;
+        }
+
+        $result = $this->popularityRank->execute(
+            $this->entityIds,
+            $this->storeId,
+            (int)($this->extraParameters['advanced']['popularity_rank_days'] ?? 90)
+        );
+
+        foreach ($result as $entityId => $rank) {
+            $productId = $this->productIds[$entityId] ?? $entityId;
+            if (!isset($data[$productId])) {
+                continue;
+            }
+            $data[$productId]['popularity_rank'] = $rank;
         }
     }
 
     /**
      * Merge product rating summary into the main result set.
      * If enabled via extraParameters, this method retrieves and merges the rating summary
-     * per product into the data array, using row ID as the key.
+     * per product into the data array, using product_id as the key.
      *
-     * @param array $data Existing data array keyed by row ID.
+     * @param array $data Existing data array keyed by product_id.
      * @return void
      */
     private function mergeRatingData(array &$data): void
     {
-        if (empty($this->extraParameters['rating_summary']['enabled'])) {
-            return;
+        if (!empty($this->extraParameters['advanced']['product_rating'])) {
+            $ratings = $this->rating->execute($this->entityIds, $this->storeId);
+            foreach ($ratings as $productId => $rating) {
+                if (!isset($data[$productId])) {
+                    continue;
+                }
+                $data[$productId]['rating'] = $rating['rating'];
+                $data[$productId]['rating_5'] = number_format($rating['rating'] / 20, 1);
+                $data[$productId]['review_count'] = $rating['review_count'];
+            }
         }
+    }
 
-        $ratings = $this->rating->execute($this->entityIds, $this->storeId);
-        foreach ($ratings as $productId => $rating) {
-            if (!isset($this->rowIds[$productId])) {
+    /**
+     * Merge item group IDs into the main result set.
+     * This ensures that products which belong to a configurable group share the same item_group_id.
+     *
+     * @param array $data Existing data array keyed by product_id.
+     * @return void
+     */
+    private function mergeItemGroupIds(array &$data): void
+    {
+        if (!empty($this->extraParameters['advanced']['item_group_id'])) {
+            $itemGroup = $this->itemGroup->execute($this->productIds, true, $this->storeId);
+            foreach ($itemGroup as $productId => $groupData) {
+                if (!isset($data[$productId])) {
+                    continue;
+                }
+                $data[$productId]['item_group_id'] = $groupData['item_group_id'];
+                if (!empty($groupData['item_group_title'])) {
+                    $data[$productId]['item_group_title'] = $groupData['item_group_title'];
+                }
+            }
+        }
+    }
+
+    /**
+     * Merge product image data into the main result set.
+     * This method retrieves image data per product and merges it into the data array,
+     * keyed by product_id, under the 'image_data' key.
+     *
+     * @param array $data Existing data array keyed by product_id.
+     * @return void
+     */
+    private function mergeImageData(array &$data): void
+    {
+        $includeHidden = $this->extraParameters['images']['include_hidden'] ?? true;
+        $imageDataArray = $this->image->execute($this->entityIds, $this->store, $includeHidden, $this->productIds);
+        foreach ($imageDataArray as $productId => $imageData) {
+            if (!isset($data[$productId])) {
                 continue;
             }
-            $data[$this->rowIds[$productId]]['rating_summary'] = $rating;
+            $data[$productId]['image_data'] = $imageData;
+        }
+    }
+
+    /**
+     * @return StoreInterface|null
+     */
+    private function getStore(): ?StoreInterface
+    {
+        try {
+            return $this->storeRepository->getById($this->storeId);
+        } catch (\Exception $exception) {
+            return null;
         }
     }
 }

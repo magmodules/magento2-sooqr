@@ -8,7 +8,9 @@ declare(strict_types=1);
 namespace Magmodules\Sooqr\Controller\Adminhtml\Feed;
 
 use Magento\Backend\App\Action;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Response\RedirectInterface;
+use Magento\Framework\Controller\Result\Raw;
 use Magento\Framework\Controller\Result\Redirect;
 use Magento\Framework\Controller\ResultFactory;
 use Magento\Framework\Filesystem\Driver\File as DriverFile;
@@ -19,9 +21,8 @@ use Magmodules\Sooqr\Model\Config\Source\FeedType;
 /**
  * Feed preview controller
  */
-class Preview extends Action
+class Preview extends Action implements HttpGetActionInterface
 {
-
     /**
      * Authorization level of a basic admin session
      *
@@ -29,43 +30,13 @@ class Preview extends Action
      */
     public const ADMIN_RESOURCE = 'Magmodules_Sooqr::feed';
 
-    /**
-     * @var GenerateFeedRepository
-     */
-    private $generateGenerateFeedRepository;
-    /**
-     * @var LogRepository
-     */
-    private $logRepository;
-    /**
-     * @var DriverFile
-     */
-    private $driver;
-    /**
-     * @var RedirectInterface
-     */
-    private $redirect;
-
-    /**
-     * Preview constructor.
-     *
-     * @param Action\Context $context
-     * @param LogRepository $logRepository
-     * @param GenerateFeedRepository $generateGenerateFeedRepository
-     * @param DriverFile $driver
-     * @param RedirectInterface $redirect
-     */
     public function __construct(
         Action\Context $context,
-        LogRepository $logRepository,
-        GenerateFeedRepository $generateGenerateFeedRepository,
-        DriverFile $driver,
-        RedirectInterface $redirect
+        private readonly LogRepository $logRepository,
+        private readonly GenerateFeedRepository $generateGenerateFeedRepository,
+        private readonly DriverFile $driver,
+        private readonly RedirectInterface $redirect
     ) {
-        $this->generateGenerateFeedRepository = $generateGenerateFeedRepository;
-        $this->logRepository = $logRepository;
-        $this->driver = $driver;
-        $this->redirect = $redirect;
         parent::__construct($context);
     }
 
@@ -79,10 +50,10 @@ class Preview extends Action
                 (int)$this->getRequest()->getParam('store_id'),
                 FeedType::PREVIEW
             );
-            $this->getResponse()->setHeader('Content-type', 'text/xml');
-            return $this->getResponse()->setBody(
-                $this->driver->fileGetContents($result['path'])
-            );
+            /** @var Raw $resultRaw */
+            $resultRaw = $this->resultFactory->create(ResultFactory::TYPE_RAW);
+            $resultRaw->setHeader('Content-Type', 'text/xml');
+            return $resultRaw->setContents($this->driver->fileGetContents($result['path']));
         } catch (\Exception $e) {
             $this->logRepository->addErrorLog('Generate', $e->getMessage());
             $this->messageManager->addErrorMessage(__($e->getMessage()));

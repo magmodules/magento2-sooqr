@@ -20,32 +20,13 @@ use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
  */
 class Cleanup
 {
-
-    private ConfigProvider $configProvider;
-    private File $file;
-    private ResourceConnection $resourceConnection;
-    private LogRepository $logger;
-    private DirectoryList $directoryList;
-
-    /**
-     * @param ConfigProvider $configProvider
-     * @param File $file
-     * @param LogRepository $logger
-     * @param ResourceConnection $resourceConnection
-     * @param DirectoryList $directoryList
-     */
     public function __construct(
-        ConfigProvider $configProvider,
-        File $file,
-        LogRepository $logger,
-        ResourceConnection $resourceConnection,
-        DirectoryList $directoryList
+        private readonly ConfigProvider $configProvider,
+        private readonly File $file,
+        private readonly LogRepository $logger,
+        private readonly ResourceConnection $resourceConnection,
+        private readonly DirectoryList $directoryList
     ) {
-        $this->configProvider = $configProvider;
-        $this->file = $file;
-        $this->logger = $logger;
-        $this->resourceConnection = $resourceConnection;
-        $this->directoryList = $directoryList;
     }
 
     /**
@@ -77,12 +58,39 @@ class Cleanup
         }
 
         $this->clearFileReferencesInDatabase($connection, $offset);
+        $this->removeUnrecordedFiles($path, $offset);
+    }
 
-        $connection->update(
-            $this->resourceConnection->getTableName('sooqr_feed'),
-            ['filename' => null, 'webhook_url' => null],
-            ['created_at < ?' => date("Y-m-d h:i:s", strtotime("-{$offset} days"))]
-        );
+    /**
+     * Remove the files in the data directory that are older than the offset, whoever wrote them.
+     *
+     * The records name the files of the runs that finished. A run that was cut off (a timeout, the
+     * memory limit, a killed process) leaves a file without a record, which the lookup above cannot
+     * find, and an hourly cron that keeps failing filled the disk that way.
+     *
+     * @param string $path
+     * @param int $offset
+     * @return void
+     */
+    private function removeUnrecordedFiles(string $path, int $offset): void
+    {
+        $before = strtotime(sprintf('-%d days', $offset)) ?: time();
+
+        try {
+            if (!$this->file->isDirectory($path)) {
+                return;
+            }
+
+            foreach ($this->file->readDirectory($path) as $filename) {
+                if (str_ends_with($filename, '.xml') && $this->file->isFile($filename)
+                    && (int)$this->file->stat($filename)['mtime'] < $before
+                ) {
+                    $this->file->deleteFile($filename);
+                }
+            }
+        } catch (FileSystemException $exception) {
+            $this->logger->addDebugLog('cleanupFiles', $exception->getMessage());
+        }
     }
 
     /**
@@ -150,18 +158,21 @@ class Cleanup
         $connection = $this->resourceConnection->getConnection();
         $connection->delete(
             $this->resourceConnection->getTableName('sooqr_feed'),
-            ['created_at < ?' => date("Y-m-d h:i:s", strtotime("-{$offset} days"))]
+            ['created_at < ?' => $this->getPastDate($offset)]
         );
     }
 
     /**
-     * Get a formatted past date based on the offset.
+     * The moment the given number of days ago, the way the database stores it.
+     *
+     * In 24 hours: written with a 12 hour clock, every afternoon run compared against a moment
+     * twelve hours too early.
      *
      * @param int $offset
      * @return string
      */
     private function getPastDate(int $offset): string
     {
-        return date('Y-m-d H:i:s', strtotime("-{$offset} days"));
+        return date('Y-m-d H:i:s', time() - $offset * 86400);
     }
 }

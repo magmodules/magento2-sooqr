@@ -21,42 +21,12 @@ use Magmodules\Sooqr\Api\Config\RepositoryInterface as DataConfigRepository;
  */
 class Repository implements ConnectCmsRepository
 {
-
-    /**
-     * @var DataConfigRepository
-     */
-    private $configRepository;
-    /**
-     * @var PageRepositoryInterface
-     */
-    private $pageRepository;
-    /**
-     * @var SearchCriteriaBuilder
-     */
-    private $searchCriteriaBuilder;
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-
-    /**
-     * Repository constructor.
-     *
-     * @param DataConfigRepository $configRepository
-     * @param PageRepositoryInterface $pageRepository
-     * @param SearchCriteriaBuilder $searchCriteriaBuilder
-     * @param StoreManagerInterface $storeManager
-     */
     public function __construct(
-        DataConfigRepository $configRepository,
-        PageRepositoryInterface $pageRepository,
-        SearchCriteriaBuilder $searchCriteriaBuilder,
-        StoreManagerInterface $storeManager
+        private readonly DataConfigRepository $configRepository,
+        private readonly PageRepositoryInterface $pageRepository,
+        private readonly SearchCriteriaBuilder $searchCriteriaBuilder,
+        private readonly StoreManagerInterface $storeManager
     ) {
-        $this->configRepository = $configRepository;
-        $this->pageRepository = $pageRepository;
-        $this->searchCriteriaBuilder = $searchCriteriaBuilder;
-        $this->storeManager = $storeManager;
     }
 
     /**
@@ -134,6 +104,6 @@ class Repository implements ConnectCmsRepository
         $data = trim(strip_tags(
             str_replace(["\r", "\n"], "", $value)
         ));
-        return preg_replace('/{{[^}]+}}/', '', $data);
+        return preg_replace('/{{[^}]+}}/', '', $data) ?? $data;
     }
 }

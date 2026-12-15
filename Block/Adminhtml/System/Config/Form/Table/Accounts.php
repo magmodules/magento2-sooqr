@@ -19,7 +19,6 @@ use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
  */
 class Accounts extends Field
 {
-
     public const CONFIG_URL = 'adminhtml/system_config/edit/section/sooqr_general';
     public const CREDENTIAL_CHECK_URL = 'sooqr/credential/check';
 
@@ -30,36 +29,12 @@ class Accounts extends Field
      */
     protected $_template = 'Magmodules_Sooqr::system/config/fieldset/table/accounts.phtml';
 
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-    /**
-     * @var LogRepository
-     */
-    private $logRepository;
-
-    /**
-     * Feeds constructor.
-     *
-     * @param Context $context
-     * @param ConfigProvider $configProvider
-     * @param StoreManagerInterface $storeManager
-     * @param LogRepository $logRepository
-     */
     public function __construct(
         Context $context,
-        ConfigProvider $configProvider,
-        StoreManagerInterface $storeManager,
-        LogRepository $logRepository
+        private readonly ConfigProvider $configProvider,
+        private readonly StoreManagerInterface $storeManager,
+        private readonly LogRepository $logRepository
     ) {
-        $this->configProvider = $configProvider;
-        $this->storeManager = $storeManager;
-        $this->logRepository = $logRepository;
         parent::__construct($context);
     }
 

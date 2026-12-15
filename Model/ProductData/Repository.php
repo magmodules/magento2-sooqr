@@ -7,22 +7,26 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\ProductData;
 
-use Magento\Framework\Exception\NoSuchEntityException;
-use Magento\Framework\Filter\FilterManager;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
 use Magmodules\Sooqr\Api\ProductData\RepositoryInterface as ProductData;
 use Magmodules\Sooqr\Model\Config\Source\FeedType;
-use Magmodules\Sooqr\Service\ProductData\AttributeCollector\Data\Image;
+use Magmodules\Sooqr\Service\ProductData\ActionProcessor;
+use Magmodules\Sooqr\Service\ProductData\Collector;
 use Magmodules\Sooqr\Service\ProductData\Filter;
-use Magmodules\Sooqr\Service\ProductData\Type;
+use Magmodules\Sooqr\Service\ProductData\ImageProcessor;
 
 /**
- * Selftest repository class
+ * Product data in the shape the Sooqr feed publishes it.
+ *
+ * Collecting is done by the ProductData services; what is left here is what only Sooqr needs: its
+ * field names, the way it spells a status, a visibility and a stock state, and the category levels.
  */
 class Repository implements ProductData
 {
-
+    /**
+     * Attributes with a fixed place in the feed, all other configured attributes are extra fields
+     */
     public const ATTRIBUTES = [
         'name',
         'sku',
@@ -30,18 +34,25 @@ class Repository implements ProductData
         'brand'
     ];
 
-    private array $attributeMap = [
+    /**
+     * Attributes every product is collected with, whatever the configuration
+     */
+    private const BASE_ATTRIBUTE_MAP = [
         'product_id' => 'entity_id',
         'visibility' => 'visibility',
         'type_id' => 'type_id',
         'status' => 'status'
     ];
 
-    private array $resultMap = [
+    /**
+     * Feed field => collected key, for the fields every item carries
+     */
+    private const BASE_RESULT_MAP = [
         'sqr:content_type' => 'content_type',
         'sqr:id' => 'product_id',
         'sqr:title' => 'name',
         'sqr:sku' => 'sku',
+        'sqr:brand' => 'brand',
         'sqr:link' => 'url',
         'sqr:description' => 'description',
         'sqr:image_link' => 'image',
@@ -60,35 +71,59 @@ class Repository implements ProductData
         'sqr:salable_qty' => 'salable_qty',
         'sqr:qty' => 'qty',
         'sqr:is_in_stock' => 'is_in_stock',
-        'sqr:rating' => 'rating_summary'
+        'sqr:rating' => 'rating'
     ];
 
-    private array $entityIds;
-    private array $parentSimples;
-    private array $staticFields;
-    private array $imageData;
+    private const PRICE_FIELDS = ['price', 'price_ex', 'final_price', 'final_price_ex'];
+    private const VISIBILITY_LABELS = [
+        1 => 'Not Visible Individually',
+        2 => 'Catalog',
+        3 => 'Search',
+        4 => 'Catalog, Search'
+    ];
+    private const SUPER_ATTRIBUTE_PREFIX = 'config_options_';
+    private const STATUS_DISABLED = 2;
+    private const IN_STOCK = 'in stock';
+    private const OUT_OF_STOCK = 'out of stock';
+    private const ALL_IMAGES = 'all';
+    private const PAGEBUILDER_OPEN = '[mgz_pagebuilder]';
+    private const PAGEBUILDER_PATTERN = '/\[mgz_pagebuilder\](.*?)\[\/mgz_pagebuilder\]/s';
 
-    private Type $type;
-    private Filter $filter;
-    private Image $image;
-    private ConfigProvider $configProvider;
-    private FilterManager $filterManager;
-    private Json $json;
+    /**
+     * @var array<string, string>
+     */
+    private array $attributeMap = self::BASE_ATTRIBUTE_MAP;
+    /**
+     * @var array<string, string>
+     */
+    private array $resultMap = self::BASE_RESULT_MAP;
+    /**
+     * @var array<string, string>
+     */
+    private array $staticFields = [];
+    /**
+     * @var array<string, mixed>
+     */
+    private array $filters = [];
+    /**
+     * @var array<string, array<string, mixed>>
+     */
+    private array $behaviour = [];
+    /**
+     * @var int[]
+     */
+    private array $feedEntityIds = [];
+    private string $imageSource = '';
+    private bool $addRating = false;
 
     public function __construct(
-        ConfigProvider $configProvider,
-        Json $json,
-        FilterManager $filterManager,
-        Filter $filter,
-        Type $type,
-        Image $image
+        private readonly ConfigProvider $configProvider,
+        private readonly Json $json,
+        private readonly Filter $filter,
+        private readonly Collector $collector,
+        private readonly ImageProcessor $imageProcessor,
+        private readonly ActionProcessor $actionProcessor
     ) {
-        $this->configProvider = $configProvider;
-        $this->json = $json;
-        $this->filterManager = $filterManager;
-        $this->filter = $filter;
-        $this->type = $type;
-        $this->image = $image;
     }
 
     /**
@@ -96,419 +131,59 @@ class Repository implements ProductData
      */
     public function getProductData(int $storeId = 0, ?array $entityIds = null, int $type = FeedType::FULL): array
     {
-        $this->collectIds($storeId, $entityIds);
-        $this->collectAttributes($storeId);
-        $this->parentSimples = [];
-        $this->staticFields = $this->configProvider->getStaticFields($storeId);
-
         $result = [];
-
-        $totalIds = count($this->entityIds);
-        $batchSize = $this->configProvider->getBatchSize();
-        $batches = $type !== FeedType::FULL ? 1 : (int)ceil($totalIds / $batchSize);
-
-        for ($batch = 0; $batch < $batches; $batch++) {
-            $batchIds = array_slice($this->entityIds, $batch * $batchSize, $batchSize);
-            if (empty($batchIds)) {
-                continue;
-            }
-
-            $this->imageData = $this->image->execute($batchIds, $storeId);
-            foreach ($this->collectProductData($storeId, $batchIds) as $entityId => $productData) {
-                if (empty($productData['product_id']) || $productData['status'] == 2) {
-                    continue;
-                }
-
-                $this->addImageData($storeId, (int)$entityId, $productData);
-                $this->addStaticFields($productData);
-
-                $result[$entityId] = $this->mapResultAttributes($productData);
-                $result[$entityId] += $this->categoryData($productData);
-
-                if (!empty($productData['parent_id'])) {
-                    $this->parentSimples[$productData['parent_id']][] = $productData['product_id'];
-                }
-            }
+        foreach ($this->getProductDataGenerator($storeId, null, $type, $entityIds) as $entityId => $row) {
+            $result[$entityId] = $row;
         }
 
-        return $this->postProcess($result, $storeId);
+        return $result;
     }
 
     /**
-     * Collect all entity ids for collection
-     *
-     * @param int $storeId
-     * @param array|null $entityIds
+     * @inheritDoc
      */
-    private function collectIds(int $storeId, ?array $entityIds = null): void
+    public function getProductIds(int $storeId): array
     {
-        $this->entityIds = $this->filter->execute(
-            $this->configProvider->getFilters($storeId),
-            $storeId
+        return array_map(
+            'intval',
+            $this->filter->execute($this->configProvider->getFilters($storeId), $storeId)
         );
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function getProductDataGenerator(
+        int $storeId,
+        ?callable $onStart = null,
+        int $type = FeedType::FULL,
+        ?array $entityIds = null
+    ): \Generator {
+        $this->initialize($storeId);
+
+        $productIds = $this->getProductIds($storeId);
         if ($entityIds !== null) {
-            $this->entityIds = array_intersect($entityIds, $this->entityIds);
-        }
-    }
-
-    /**
-     * Collect all attributes needed for product collection
-     *
-     * @param int $storeId
-     */
-    private function collectAttributes(int $storeId = 0): void
-    {
-        $attributes = $this->configProvider->getAttributes($storeId);
-        $this->attributeMap += $attributes;
-
-        $extraAttributes = array_diff_key($attributes, array_flip(self::ATTRIBUTES));
-        $this->resultMap += array_combine(array_map(function ($key) {
-            return 'sqr:' . $key;
-        }, array_keys($extraAttributes)), $extraAttributes);
-
-        $this->attributeMap = array_filter($this->attributeMap);
-    }
-
-    /**
-     * Collect all product data
-     *
-     * @param int $storeId
-     * @param array $batchIds
-     * @return array
-     * @throws NoSuchEntityException
-     */
-    private function collectProductData(int $storeId, array $batchIds): array
-    {
-        $extraParameters = [
-            'filters' => [
-                'exclude_attribute' => null,
-                'exclude_disabled' => !$this->configProvider->getFilters($storeId)['add_disabled_products'],
-                'custom' => []
-            ],
-            'stock' => [
-                'inventory' => true,
-                'inventory_fields' => ['qty', 'is_in_stock', 'salable_qty']
-            ],
-            'rating_summary' => [
-                'enabled' => $this->configProvider->addRatingSummary($storeId),
-            ],
-            'category' => [
-                'exclude_attribute' => ['code' => 'sooqr_cat_disable_export', 'value' => 1],
-                'include_anchor' => true
-            ],
-            'behaviour' => [
-                'configurable' => $this->configProvider->getConfigProductsBehaviour($storeId),
-                'bundle' => $this->configProvider->getBundleProductsBehaviour($storeId),
-                'grouped' => $this->configProvider->getGroupedProductsBehaviour($storeId)
-            ]
-        ];
-
-        return $this->type->execute(
-            $batchIds,
-            $this->attributeMap,
-            $extraParameters,
-            $storeId
-        );
-    }
-
-    /**
-     * Add image data to productData array
-     *
-     * @param int $storeId
-     * @param int $entityId
-     * @param array $productData
-     */
-    private function addImageData(int $storeId, int $entityId, array &$productData): void
-    {
-        $imageData = $this->imageData[$entityId] ?? null;
-        if (!empty($productData['parent_id']) && !empty($productData['image_logic'])) {
-            $parentImageData = $this->imageData[$productData['parent_id']] ?? null;
-            switch ($productData['image_logic']) {
-                case 1:
-                    $imageData = $parentImageData;
-                    break;
-                case 2:
-                    $imageData = $imageData ?? $parentImageData;
-                    break;
-                case 3:
-                case 4:
-                    foreach ($parentImageData as $imgStoreId => $parentImageDataStore) {
-                        $imageData[$imgStoreId] += $parentImageDataStore;
-                    }
-                    break;
-            }
+            $productIds = array_values(array_intersect($productIds, array_map('intval', $entityIds)));
         }
 
-        $productData['image'] = $this->getImageWithFallback($imageData, [$storeId, 0]);
-    }
-
-    /**
-     * @param array|null $imageData
-     * @param array $storeIds
-     * @return string|null
-     */
-    private function getImageWithFallback(?array $imageData, array $storeIds): ?string
-    {
-        if ($imageData === null) {
-            return null;
+        $batches = array_chunk($productIds, max(1, $this->configProvider->getBatchSize($storeId)));
+        if ($type !== FeedType::FULL) {
+            // A preview is the first batch: enough to judge the output, without the full run.
+            $batches = array_slice($batches, 0, 1);
+            $productIds = $batches[0] ?? [];
         }
 
-        $imageSource = $this->configProvider->getImageAttribute($storeIds[0]);
-        foreach ($storeIds as $storeId) {
-            if (!isset($imageData[$storeId])) {
-                continue;
-            }
-            ksort($imageData[$storeId]);
-            foreach ($imageData[$storeId] as $image) {
-                if (in_array($imageSource, $image['types'])) {
-                    return $image['file'];
-                }
-            }
+        // Whether a parent is in the feed is decided over the whole run, not per batch: a child
+        // whose configurable sits in another batch would otherwise be judged without it.
+        $this->feedEntityIds = $productIds;
+
+        if ($onStart !== null) {
+            $onStart(count($productIds));
         }
 
-        foreach ($storeIds as $storeId) {
-            if (!empty($imageData[0][$storeId]['file'])) {
-                return $imageData[0][$storeId]['file'];
-            }
+        foreach ($batches as $batchIds) {
+            yield from $this->processBatch($storeId, $batchIds);
         }
-
-        return $imageData[0][0]['file'] ?? null;
-    }
-
-    /**
-     * Add static data to productData array
-     *
-     * @param array $productData
-     */
-    private function addStaticFields(array &$productData): void
-    {
-        foreach ($this->staticFields as $k => $v) {
-            if (!is_array($v)) {
-                $productData[$k] = $v;
-                continue;
-            }
-
-            foreach ($v as $kk => $vv) {
-                list($attribute, $condition, $value) = explode(' ', $kk);
-                if (isset($productData[$attribute])) {
-                    $attributeValue = $productData[$attribute];
-                    switch ($condition) {
-                        case '==':
-                            $value = ($attributeValue == $value) ? $vv : null;
-                            break;
-                        case '!=':
-                            $value = ($attributeValue != $value) ? $vv : null;
-                            break;
-                        case '>=':
-                            $value = ($attributeValue >= $value) ? $vv : null;
-                            break;
-                        case '>':
-                            $value = ($attributeValue > $value) ? $vv : null;
-                            break;
-                        case '<=':
-                            $value = ($attributeValue <= $value) ? $vv : null;
-                            break;
-                        case '<':
-                            $value = ($attributeValue < $value) ? $vv : null;
-                            break;
-                        case 'between':
-                            list($from, $to) = explode('/', $value);
-                            $value = ($attributeValue >= $from && $attributeValue <= $to) ? $vv : null;
-                            break;
-                        case 'default':
-                            $value = $vv;
-                            break;
-                    }
-                    if ($value !== null) {
-                        $productData[$k] = $value;
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Map product data attributes to the result structure.
-     */
-    private function mapResultAttributes(array $productData): array
-    {
-        $mappedAttributes = [];
-        foreach ($this->resultMap as $index => $attr) {
-            $mappedAttributes[$index] = $this->prepareAttribute($attr, $productData);
-        }
-
-        // Include all config_options_* keys as-is
-        foreach ($productData as $key => $value) {
-            if (strpos($key, 'config_options_') === 0) {
-                $mappedAttributes[$key] = is_array($value) ? implode(',', $value) : $value;
-            }
-        }
-
-        return $mappedAttributes;
-    }
-
-    /**
-     * Attribute data preparation
-     *
-     * @param string $attribute
-     * @param array $productData
-     * @return mixed|string|null
-     */
-    private function prepareAttribute(string $attribute, array $productData)
-    {
-        $value = $productData[$attribute] ?? null;
-        switch ($attribute) {
-            case 'parent_id':
-                if (!isset($productData['parent_id'])) {
-                    return $productData['product_id'];
-                } else {
-                    return $productData['parent_id'];
-                }
-                break;
-            case 'status':
-                return ($value == 1) ? 'Enabled' : 'Disabled';
-            case 'is_in_stock':
-                return ($value) ? 'in stock' : 'out of stock';
-            case 'manage_stock':
-                return ($value) ? 'true' : 'false';
-            case 'url':
-                return $productData['url'] ?? '';
-            case 'description':
-                return $this->reformatDescription((string)$value);
-            case 'price':
-            case 'price_ex':
-            case 'final_price':
-            case 'final_price_ex':
-            case 'min_price':
-            case 'max_price':
-            case 'sales_price':
-                if ($value !== null) {
-                    return number_format((float)$value, 2, '.', '');
-                }
-            // no break
-            case 'visibility':
-                switch ($value) {
-                    case 1:
-                        return 'Not Visible Individually';
-                    case 2:
-                        return 'Catalog';
-                    case 3:
-                        return 'Search';
-                    case 4:
-                        return 'Catalog, Search';
-                }
-            // no break
-            case 'qty':
-            case 'salable_qty':
-                if (($productData['type_id'] == 'configurable') && $value === 0) {
-                    return null;
-                }
-            // no break
-            default:
-                return $value;
-        }
-    }
-
-    /**
-     * @param string $value
-     * @return string
-     */
-    private function reformatDescription(string $value): string
-    {
-        if (strpos($value, "[mgz_pagebuilder]") === 0) {
-            try {
-                $pattern = '/\[mgz_pagebuilder\](.*?)\[\/mgz_pagebuilder\]/s';
-                if (preg_match($pattern, $value, $matches)) {
-                    $content = $this->json->unserialize($matches[1]);
-                    $found = $this->findAllContentInArray($content, 'content');
-                    $value = implode(' ', $found);
-                }
-            } catch (\Exception $exception) {
-                return $this->filterManager->removeTags($value);
-            }
-        }
-
-        return $this->filterManager->removeTags($value);
-    }
-
-    /**
-     * @param array $array
-     * @param string|null $key
-     * @return array
-     */
-    private function findAllContentInArray(array $array, ?string $key = null): array
-    {
-        array_walk_recursive($array, function ($v, $k) use ($key, &$val) {
-            if ($key === null || ($key && $k == $key)) {
-                $val[] = $v;
-            }
-        });
-
-        return array_unique($val ?? []);
-    }
-
-    /**
-     * Add category data to productData array
-     *
-     * @param array $productData
-     * @return array
-     */
-    private function categoryData(array $productData): array
-    {
-        $categoryData = [];
-        if (empty($productData['category'])) {
-            return $categoryData;
-        }
-
-        foreach ($productData['category'] as $category) {
-            $categoryNames = explode(' > ', $category['path']);
-            foreach ($categoryNames as $k => $categoryName) {
-                $key = $k + 1;
-                $categoryData["sqr:category{$key}"][] = $categoryName;
-            }
-        }
-
-        return $categoryData;
-    }
-
-    /**
-     * @param array $result
-     * @param int $storeId
-     * @return array
-     */
-    private function postProcess(array $result, int $storeId = 0): array
-    {
-        if (!$this->configProvider->getFilters($storeId)['exclude_out_of_stock'] || empty($result)) {
-            return $result;
-        }
-
-        $unsetSimples = [];
-        foreach ($result as $id => &$row) {
-            // Remove parent products without simples
-            if ($row['sqr:id'] == $row['sqr:assoc_id'] && $row['sqr:price'] == 0.00) {
-                $unsetSimples[] = $id;
-                continue;
-            }
-
-            // Remove out of stock products
-            if ($row['sqr:availability'] != 'out of stock') {
-                continue;
-            }
-            $unsetSimples[] = $id;
-
-            if (!empty($row['sqr:assoc_id']) && isset($this->parentSimples[$row['sqr:assoc_id']])) {
-                $this->parentSimples[$row['sqr:assoc_id']] = array_diff(
-                    $this->parentSimples[$row['sqr:assoc_id']],
-                    [$id]
-                );
-            }
-        }
-
-        $emptyParents = array_keys(array_filter($this->parentSimples), function ($value) {
-            return empty($value);
-        });
-
-        return array_diff_key($result, array_flip($emptyParents) + array_flip($unsetSimples));
     }
 
     /**
@@ -518,5 +193,237 @@ class Repository implements ProductData
     {
         $this->collectAttributes($storeId);
         return $this->attributeMap;
+    }
+
+    /**
+     * Read everything a run needs once. Both maps start from their constants, so a run for one
+     * store view does not inherit the extra fields of the store view before it.
+     *
+     * @param int $storeId
+     * @return void
+     */
+    private function initialize(int $storeId): void
+    {
+        $this->collectAttributes($storeId);
+        $this->staticFields = $this->configProvider->getStaticFields($storeId);
+        $this->filters = $this->configProvider->getFilters($storeId);
+        $this->behaviour = [
+            'configurable' => $this->configProvider->getConfigProductsBehaviour($storeId),
+            'bundle' => $this->configProvider->getBundleProductsBehaviour($storeId),
+            'grouped' => $this->configProvider->getGroupedProductsBehaviour($storeId)
+        ];
+        $this->imageSource = $this->configProvider->getImageAttribute($storeId);
+        $this->addRating = $this->configProvider->addRatingSummary($storeId);
+    }
+
+    /**
+     * @param int $storeId
+     * @return void
+     */
+    private function collectAttributes(int $storeId): void
+    {
+        $attributes = $this->configProvider->getAttributes($storeId);
+
+        $this->attributeMap = array_filter(self::BASE_ATTRIBUTE_MAP + $attributes);
+        $this->resultMap = self::BASE_RESULT_MAP;
+        foreach (array_diff_key($attributes, array_flip(self::ATTRIBUTES)) as $field => $attribute) {
+            $this->resultMap['sqr:' . $field] = $attribute;
+        }
+    }
+
+    /**
+     * @param int $storeId
+     * @param int[] $batchIds
+     * @return \Generator<int, array<string, mixed>>
+     */
+    private function processBatch(int $storeId, array $batchIds): \Generator
+    {
+        $products = $this->collector->execute(
+            $batchIds,
+            $this->attributeMap,
+            $this->getExtraParameters(),
+            $storeId
+        );
+
+        foreach ($products as $entityId => $productData) {
+            if (empty($productData['product_id']) || (int)$productData['status'] === self::STATUS_DISABLED) {
+                continue;
+            }
+
+            $this->imageProcessor->addImageData($storeId, $productData, $this->imageSource, '', self::ALL_IMAGES);
+            $productData += $this->staticFields;
+            $productData['is_bundle'] = $productData['type_id'] === 'bundle' ? 'true' : 'false';
+            $productData['is_parent'] = $productData['type_id'] === 'configurable' ? 'true' : 'false';
+
+            $row = $this->mapResultAttributes($productData) + $this->categoryData($productData);
+            if ($this->isLeftOut($row)) {
+                continue;
+            }
+
+            yield (int)$entityId => $row;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getExtraParameters(): array
+    {
+        return [
+            'filters' => [
+                'exclude_attribute' => null,
+                'exclude_disabled' => !$this->filters['add_disabled_products'],
+                'custom' => [],
+                'feed_entity_ids' => $this->feedEntityIds
+            ],
+            'stock' => [
+                'inventory' => true,
+                'inventory_fields' => ['qty', 'is_in_stock', 'salable_qty']
+            ],
+            'category' => [
+                'exclude_attribute' => ['code' => 'sooqr_cat_disable_export', 'value' => 1],
+                'include_anchor' => true
+            ],
+            'behaviour' => $this->behaviour,
+            'advanced' => [
+                'product_rating' => $this->addRating
+            ]
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $productData
+     * @return array<string, mixed>
+     */
+    private function mapResultAttributes(array $productData): array
+    {
+        $row = [];
+        foreach ($this->resultMap as $field => $attribute) {
+            $row[$field] = $this->prepareAttribute($attribute, $productData);
+        }
+
+        if (!empty($this->behaviour['configurable']['add_super_attributes'])) {
+            foreach ($productData as $key => $value) {
+                if (str_starts_with((string)$key, self::SUPER_ATTRIBUTE_PREFIX)) {
+                    $row[$key] = is_array($value) ? implode(',', $value) : $value;
+                }
+            }
+        }
+
+        return $row;
+    }
+
+    /**
+     * A value the way Sooqr reads it.
+     *
+     * @param string $attribute
+     * @param array<string, mixed> $productData
+     * @return mixed
+     */
+    private function prepareAttribute(string $attribute, array $productData)
+    {
+        $value = $productData[$attribute] ?? null;
+
+        if (in_array($attribute, self::PRICE_FIELDS, true)) {
+            return $value === null ? null : number_format((float)$value, 2, '.', '');
+        }
+
+        switch ($attribute) {
+            case 'parent_id':
+                return $productData['parent_id'] ?? $productData['product_id'];
+            case 'status':
+                return (int)$value === 1 ? 'Enabled' : 'Disabled';
+            case 'is_in_stock':
+                return $value ? self::IN_STOCK : self::OUT_OF_STOCK;
+            case 'url':
+                return $value ?? '';
+            case 'description':
+                return $this->actionProcessor->cleanupDescription(
+                    $this->unwrapPageBuilder((string)$value)
+                );
+            case 'visibility':
+                return self::VISIBILITY_LABELS[(int)$value] ?? $value;
+            case 'qty':
+            case 'salable_qty':
+                // A configurable has no stock of its own, so a zero says nothing about it.
+                return $productData['type_id'] === 'configurable' && (float)$value === 0.0 ? null : $value;
+            default:
+                return $value;
+        }
+    }
+
+    /**
+     * Magezon Page Builder stores a description as JSON between its own markers. The texts are in
+     * the "content" keys; without unwrapping the feed would carry the JSON itself.
+     *
+     * @param string $value
+     * @return string
+     */
+    private function unwrapPageBuilder(string $value): string
+    {
+        if (!str_starts_with($value, self::PAGEBUILDER_OPEN)
+            || !preg_match(self::PAGEBUILDER_PATTERN, $value, $matches)
+        ) {
+            return $value;
+        }
+
+        try {
+            $content = $this->json->unserialize($matches[1]);
+        } catch (\Throwable $exception) {
+            return $value;
+        }
+
+        if (!is_array($content)) {
+            return $value;
+        }
+
+        $texts = [];
+        array_walk_recursive($content, function ($text, $key) use (&$texts): void {
+            if ($key === 'content' && is_scalar($text)) {
+                $texts[] = (string)$text;
+            }
+        });
+
+        return implode(' ', array_unique($texts));
+    }
+
+    /**
+     * The category names per level: sqr:category1 holds every top level a product is in,
+     * sqr:category2 the level below, and so on. Each name once: two categories under the same
+     * top level would otherwise repeat it.
+     *
+     * @param array<string, mixed> $productData
+     * @return array<string, string[]>
+     */
+    private function categoryData(array $productData): array
+    {
+        $levels = [];
+        foreach ($productData['category'] ?? [] as $category) {
+            foreach (explode(' > ', (string)$category['path']) as $index => $name) {
+                $levels['sqr:category' . ($index + 1)][] = $name;
+            }
+        }
+
+        return array_map(static fn (array $names): array => array_values(array_unique($names)), $levels);
+    }
+
+    /**
+     * With "exclude out of stock" on, an item that cannot be bought leaves the feed, and so does a
+     * parent without a price: that is a parent with no child left to sell.
+     *
+     * @param array<string, mixed> $row
+     * @return bool
+     */
+    private function isLeftOut(array $row): bool
+    {
+        if (empty($this->filters['exclude_out_of_stock'])) {
+            return false;
+        }
+
+        if ($row['sqr:availability'] === self::OUT_OF_STOCK) {
+            return true;
+        }
+
+        return (string)$row['sqr:id'] === (string)$row['sqr:assoc_id'] && (float)$row['sqr:price'] === 0.0;
     }
 }

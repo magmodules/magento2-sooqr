@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magmodules\Sooqr\Controller\Wishlist;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
+use Magento\Catalog\Model\Product;
 use Magento\Customer\Model\Session;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\RequestInterface;
@@ -18,7 +19,7 @@ use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\SessionException;
 use Magento\Framework\Message\ManagerInterface as MessageManagerInterface;
 use Magento\Store\Model\ScopeInterface;
-use Magento\Framework\App\ActionInterface;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Wishlist\Controller\WishlistProviderInterface;
 use Magento\Wishlist\Model\AuthenticationStateInterface;
 use Magento\Wishlist\Model\ResourceModel\Wishlist as WishlistResourceModel;
@@ -29,99 +30,30 @@ use Magento\Framework\Exception\NotFoundException;
 use Magento\Wishlist\Helper\Data as WishlistHelper;
 use Magento\Framework\App\Response\RedirectInterface;
 use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
+use Magmodules\Sooqr\Service\Frontend\FormKeyCheck;
 
 /**
  * Add to wishlist controller
  */
-class Add implements ActionInterface
+class Add implements HttpGetActionInterface
 {
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-    /**
-     * @var WishlistProviderInterface
-     */
-    private $wishlistProvider;
-    /**
-     * @var Session
-     */
-    private $customerSession;
-    /**
-     * @var ProductRepositoryInterface
-     */
-    private $productRepository;
-    /**
-     * @var WishlistHelper
-     */
-    private $wishlistHelper;
-    /**
-     * @var RedirectInterface
-     */
-    private $redirect;
-    /**
-     * @var LogRepository
-     */
-    private $logRepository;
-    /**
-     * @var AuthenticationStateInterface
-     */
-    private $authenticationState;
-    /**
-     * @var ScopeConfigInterface
-     */
-    private $config;
-    /**
-     * @var MessageManagerInterface
-     */
-    private $messageManager;
-    /**
-     * @var RequestInterface
-     */
-    private $request;
-    /**
-     * @var EventManagerInterface
-     */
-    private $eventManager;
-    /**
-     * @var ResultFactory
-     */
-    private $resultFactory;
-    /**
-     * @var WishlistResourceModel
-     */
-    private $wishlistResource;
-
     public function __construct(
-        ConfigProvider $configProvider,
-        Session $customerSession,
-        WishlistProviderInterface $wishlistProvider,
-        ProductRepositoryInterface $productRepository,
-        WishlistHelper $wishlistHelper,
-        RedirectInterface $redirect,
-        LogRepository $logRepository,
-        AuthenticationStateInterface $authenticationState,
-        ScopeConfigInterface $config,
-        MessageManagerInterface $messageManager,
-        RequestInterface $request,
-        EventManagerInterface $eventManager,
-        WishlistResourceModel $wishlistResource,
-        ResultFactory $resultFactory
+        private readonly ConfigProvider $configProvider,
+        private readonly Session $customerSession,
+        private readonly WishlistProviderInterface $wishlistProvider,
+        private readonly ProductRepositoryInterface $productRepository,
+        private readonly WishlistHelper $wishlistHelper,
+        private readonly RedirectInterface $redirect,
+        private readonly LogRepository $logRepository,
+        private readonly AuthenticationStateInterface $authenticationState,
+        private readonly ScopeConfigInterface $config,
+        private readonly MessageManagerInterface $messageManager,
+        private readonly RequestInterface $request,
+        private readonly EventManagerInterface $eventManager,
+        private readonly WishlistResourceModel $wishlistResource,
+        private readonly ResultFactory $resultFactory,
+        private readonly FormKeyCheck $formKeyCheck
     ) {
-        $this->configProvider = $configProvider;
-        $this->customerSession = $customerSession;
-        $this->wishlistProvider = $wishlistProvider;
-        $this->productRepository = $productRepository;
-        $this->wishlistHelper = $wishlistHelper;
-        $this->redirect = $redirect;
-        $this->logRepository = $logRepository;
-        $this->authenticationState = $authenticationState;
-        $this->config = $config;
-        $this->messageManager = $messageManager;
-        $this->request = $request;
-        $this->eventManager = $eventManager;
-        $this->resultFactory = $resultFactory;
-        $this->wishlistResource = $wishlistResource;
     }
 
     /**
@@ -135,6 +67,16 @@ class Add implements ActionInterface
     public function execute(): Redirect
     {
         $resultRedirect = $this->resultFactory->create(ResultFactory::TYPE_REDIRECT);
+
+        // Checked before the login: a request a visitor makes before logging in is kept in the
+        // session and replayed afterwards, and that replay carries the key no longer.
+        if (!$this->customerSession->getBeforeWishlistRequest()
+            && !$this->formKeyCheck->isAllowed($this->request, 'wishlist')
+        ) {
+            $this->messageManager->addErrorMessage(__('Invalid Form Key. Please refresh the page.'));
+            return $resultRedirect->setPath($this->redirect->getRefererUrl());
+        }
+
         if (!$this->checkIfCustomerIsLoggedIn()) {
             return $resultRedirect->setPath('customer/account/login');
         }
@@ -170,7 +112,7 @@ class Add implements ActionInterface
             $product = null;
         }
 
-        if (!$product || !$product->isVisibleInCatalog()) {
+        if (!$product instanceof Product || !$product->isVisibleInCatalog()) {
             $this->messageManager->addErrorMessage(__('We can\'t specify a product.'));
             return $resultRedirect->setPath($this->redirect->getRefererUrl());
         }
@@ -215,7 +157,7 @@ class Add implements ActionInterface
             $this->logRepository->addDebugLog('wishlist', $e->getMessage());
             $this->messageManager->addExceptionMessage(
                 $e,
-                __('We can\'t add the item to Wish List right now.')
+                (string)__('We can\'t add the item to Wish List right now.')
             );
         }
 

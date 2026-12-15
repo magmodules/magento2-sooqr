@@ -3,6 +3,7 @@
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
  */
+declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Setup\Patch\Data;
 
@@ -15,34 +16,11 @@ use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
 
 class RemoveProductAttributes implements DataPatchInterface
 {
-
-    /**
-     * @var ModuleDataSetupInterface
-     */
-    private $moduleDataSetup;
-    /**
-     * @var EavSetupFactory
-     */
-    private $eavSetupFactory;
-    /**
-     * @var LogRepository
-     */
-    private $logger;
-
-    /**
-     * ProductAttributes constructor.
-     * @param EavSetupFactory $eavSetupFactory
-     * @param ModuleDataSetupInterface $moduleDataSetup
-     * @param LogRepository $logger
-     */
     public function __construct(
-        EavSetupFactory $eavSetupFactory,
-        ModuleDataSetupInterface $moduleDataSetup,
-        LogRepository $logger
+        private readonly EavSetupFactory $eavSetupFactory,
+        private readonly ModuleDataSetupInterface $moduleDataSetup,
+        private readonly LogRepository $logger
     ) {
-        $this->eavSetupFactory = $eavSetupFactory;
-        $this->moduleDataSetup = $moduleDataSetup;
-        $this->logger = $logger;
     }
 
     /**
@@ -58,7 +36,7 @@ class RemoveProductAttributes implements DataPatchInterface
     /**
      * @inheritdoc
      */
-    public function apply()
+    public function apply(): self
     {
         $this->moduleDataSetup->getConnection()->startSetup();
         $this->removeProductAttribute();

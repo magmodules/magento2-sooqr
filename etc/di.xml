@@ -11,13 +11,12 @@
     <preference for="Magmodules\Sooqr\Api\Log\RepositoryInterface" type="Magmodules\Sooqr\Model\Log\Repository"/>
     <preference for="Magmodules\Sooqr\Api\Config\RepositoryInterface" type="Magmodules\Sooqr\Model\Config\Repository"/>
     <preference for="Magmodules\Sooqr\Api\ProductData\RepositoryInterface" type="Magmodules\Sooqr\Model\ProductData\Repository"/>
-    <preference for="Magmodules\Sooqr\Api\Log\RepositoryInterface" type="Magmodules\Sooqr\Model\Log\Repository"/>
     <preference for="Magmodules\Sooqr\Api\Cms\RepositoryInterface" type="Magmodules\Sooqr\Model\Cms\Repository"/>
     <preference for="Magmodules\Sooqr\Api\Generate\RepositoryInterface" type="Magmodules\Sooqr\Model\Generate\Repository"/>
-    <preference for="Magmodules\Sooqr\Api\WebApi\RepositoryInterface" type="Magmodules\Sooqr\Model\WebApi\Repository"/>
+    <preference for="Magmodules\Sooqr\Api\Selftest\RepositoryInterface" type="Magmodules\Sooqr\Model\Selftest\Repository"/>
 
     <!-- CLI Start -->
-    <type name="Magento\Framework\Console\CommandList">
+    <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">
                 <item name="GenerateFeed" xsi:type="object">Magmodules\Sooqr\Console\Command\CreateFeed</item>
@@ -27,6 +26,7 @@
     <type name="Magmodules\Sooqr\Console\Command\CreateFeed">
         <arguments>
             <argument name="generateFeedRepository" xsi:type="object">Magmodules\Sooqr\Api\Generate\RepositoryInterface\Proxy</argument>
+            <argument name="configProvider" xsi:type="object">Magmodules\Sooqr\Api\Config\RepositoryInterface\Proxy</argument>
         </arguments>
     </type>
     <!-- CLI End -->
@@ -60,6 +60,17 @@
     </type>
     <!-- Log Block End -->
 
+    <type name="Magmodules\Sooqr\Model\Selftest\Repository">
+        <arguments>
+            <argument name="testList" xsi:type="array">
+                <item name="phpVersion" xsi:type="object">Magmodules\Sooqr\Service\Test\PhpVersion</item>
+                <item name="magentoVersion" xsi:type="object">Magmodules\Sooqr\Service\Test\MagentoVersion</item>
+                <item name="extensionStatus" xsi:type="object">Magmodules\Sooqr\Service\Test\ExtensionStatus</item>
+                <item name="cron" xsi:type="object">Magmodules\Sooqr\Service\Test\Cron</item>
+            </argument>
+        </arguments>
+    </type>
+
     <!-- Feed Block Start -->
     <preference for="Magmodules\Sooqr\Api\Feed\RepositoryInterface" type="Magmodules\Sooqr\Model\Feed\Repository"/>
     <preference for="Magmodules\Sooqr\Api\Feed\Data\DataInterface" type="Magmodules\Sooqr\Model\Feed\DataModel"/>
@@ -67,7 +78,7 @@
     <virtualType name="Magmodules\Sooqr\Model\Feed\Grid\Collection" type="Magento\Framework\View\Element\UiComponent\DataProvider\SearchResult">
         <arguments>
             <argument name="mainTable" xsi:type="string">sooqr_feed</argument>
-            <argument name="resourceModel" xsi:type="string">Magmodules\Sooqr\Model\Feed\Collection</argument>
+            <argument name="resourceModel" xsi:type="string">Magmodules\Sooqr\Model\Feed\ResourceModel</argument>
         </arguments>
     </virtualType>
     <!-- Feed Block End -->

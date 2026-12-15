@@ -18,35 +18,11 @@ use Magmodules\Sooqr\Model\Config\Source\FeedType;
  */
 class Feed
 {
-
-    /**
-     * @var GenerateFeedRepository
-     */
-    private $generateFeedRepository;
-    /**
-     * @var LogRepository
-     */
-    private $logRepository;
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-
-    /**
-     * Feed constructor.
-     *
-     * @param GenerateFeedRepository $generateFeedRepository
-     * @param LogRepository $logRepository
-     * @param ConfigProvider $configProvider
-     */
     public function __construct(
-        GenerateFeedRepository $generateFeedRepository,
-        LogRepository $logRepository,
-        ConfigProvider $configProvider
+        private readonly GenerateFeedRepository $generateFeedRepository,
+        private readonly LogRepository $logRepository,
+        private readonly ConfigProvider $configProvider
     ) {
-        $this->generateFeedRepository = $generateFeedRepository;
-        $this->logRepository = $logRepository;
-        $this->configProvider = $configProvider;
     }
 
     /**
@@ -61,7 +37,8 @@ class Feed
                     FeedType::FULL,
                     FeedExecBy::CRON
                 );
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                // \Throwable: a TypeError in one store view must not end the run for the others.
                 $this->logRepository->addErrorLog('Generate', $e->getMessage());
             }
         }

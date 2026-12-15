@@ -1,0 +1,181 @@
+//
+//  [ Buttons ]
+//  ---------------------------------------------
+
+form[action*="section/sooqr_"] {
+    .sooqr-variables();
+
+    .buttons() {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        min-width: 130px;
+        padding: 1.2rem 1.6rem;
+
+        border: 0;
+        border-radius: 8px;
+        font: @font-weight__bold 1.4rem @font-family__base;
+        text-decoration: none;
+        transition: .3s;
+
+        i[class*="icon"] {
+            width: 25px;
+            height: 25px;
+            transition: .3s;
+        }
+    }
+
+    // CTA Buttons
+    #mm-ui-button_help {
+        .buttons();
+
+        background-color: @mm-ui-color4;
+        color: @mm-ui-color1;
+
+        &:hover {
+            background-color: @mm-ui-color5;
+        }
+    }
+
+    #mm-ui-button_test {
+        .buttons();
+
+        background-color: @mm-ui-color8;
+        color: @mm-ui-color5;
+
+        &:hover {
+            background-color: darken(@mm-ui-color8, 10%);
+        }
+    }
+
+    // Subtle outline buttons (standard for version/debug/error and similar actions)
+    .mm-acc-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 6px;
+        font: @font-weight__semibold 1.2rem -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        cursor: pointer;
+        transition: .25s;
+        text-decoration: none;
+        border: 0;
+
+        svg {
+            width: 16px;
+            height: 16px;
+            flex-shrink: 0;
+        }
+
+        &:disabled {
+            opacity: .4;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+    }
+
+    .mm-acc-btn--outline {
+        background: transparent;
+        color: @mm-ui-color4;
+        border: 1px solid fade(@mm-ui-color3, 80%);
+
+        &:hover {
+            color: @mm-ui-color5;
+            border-color: @mm-ui-color4;
+        }
+
+        svg {
+            fill: none;
+            stroke: @mm-ui-color4;
+            stroke-width: 1.5;
+        }
+    }
+
+    .mm-acc-btn--connect {
+        background-color: @mm-ui-color6;
+        color: #fff;
+
+        &:hover {
+            background-color: darken(@mm-ui-color6, 5%);
+        }
+
+        svg {
+            fill: #fff;
+        }
+    }
+
+    .mm-acc-btn--disconnect {
+        background: transparent;
+        color: @mm-ui-color7;
+        border: 1px solid @mm-ui-color7;
+
+        &:hover {
+            background-color: @mm-ui-color7;
+            color: #fff;
+
+            svg {
+                fill: #fff;
+            }
+        }
+
+        svg {
+            fill: @mm-ui-color7;
+            transition: .25s;
+        }
+    }
+
+    // Link buttons
+    #mm-ui-button_changelog {
+        display: inline;
+        padding: 0;
+
+        border: none;
+        background: transparent;
+
+        color: fade(@mm-ui-color4, 70%);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        transition: .3s;
+
+        &:hover {
+            color: @mm-ui-color4;
+        }
+    }
+
+    // Button group wrappers
+    .mm-acc-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .mm-ui-debug-button-wrapper {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+
+        // The modal containers are markup, not layout. The modal widget lifts them out of the form
+        // when it initialises; until then a full-width sibling pushes every button onto its own
+        // row. Scoped to children of the wrapper, so the rule stops applying once they are moved.
+        > [id$="-modal"] {
+            display: none;
+        }
+    }
+
+    // A button with Magento's own field tooltip beside it, for a note that would otherwise sit
+    // under the button as a paragraph and crowd the form.
+    .mm-ui-button-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        .admin__field-tooltip {
+            position: relative;
+            top: 0;
+        }
+    }
+
+}

@@ -7,125 +7,64 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Config\System;
 
-use Exception;
-use Magento\Config\Model\ResourceModel\Config as ConfigData;
-use Magento\Config\Model\ResourceModel\Config\Data\CollectionFactory as ConfigDataCollectionFactory;
-use Magento\Framework\App\Config\ScopeCodeResolver;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\Encryption\EncryptorInterface;
+use Magento\Framework\Component\ComponentRegistrarInterface;
+use Magento\Framework\Filesystem\Driver\File as FileDriver;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Magento\Framework\Stdlib\DateTime\DateTime;
+use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigRepositoryInterface;
 
 /**
  * Base config repository class
  */
 class BaseConfigRepository
 {
+    private ?array $composerData = null;
 
-    /**
-     * @var StoreManagerInterface
-     */
-    public $storeManager;
-    /**
-     * @var ScopeConfigInterface
-     */
-    protected $scopeConfig;
-    /**
-     * @var Json
-     */
-    protected $json;
-    /**
-     * @var ProductMetadataInterface
-     */
-    protected $metadata;
-    /**
-     * @var ConfigDataCollectionFactory
-     */
-    protected $configDataCollectionFactory;
-    /**
-     * @var ConfigData
-     */
-    protected $config;
-    /**
-     * @var ResourceConnection
-     */
-    protected $resourceConnection;
-    /**
-     * @var array
-     */
-    protected $attributeData = [];
-    /**
-     * @var ScopeCodeResolver
-     */
-    protected $scopeCodeResolver;
-    /**
-     * @var EncryptorInterface
-     */
-    protected $encryptor;
-    /**
-     * @var DateTime
-     */
-    protected $dateTime;
-
-    /**
-     * @param StoreManagerInterface $storeManager
-     * @param ScopeConfigInterface $scopeConfig
-     * @param ConfigDataCollectionFactory $configDataCollectionFactory
-     * @param ConfigData $config
-     * @param Json $json
-     * @param ProductMetadataInterface $metadata
-     * @param EncryptorInterface $encryptor
-     * @param ResourceConnection $resourceConnection
-     * @param ScopeCodeResolver $scopeCodeResolver
-     * @param DateTime $datetime
-     */
     public function __construct(
-        StoreManagerInterface $storeManager,
-        ScopeConfigInterface $scopeConfig,
-        ConfigDataCollectionFactory $configDataCollectionFactory,
-        ConfigData $config,
-        Json $json,
-        ProductMetadataInterface $metadata,
-        EncryptorInterface $encryptor,
-        ResourceConnection $resourceConnection,
-        ScopeCodeResolver $scopeCodeResolver,
-        DateTime $datetime
+        protected StoreManagerInterface $storeManager,
+        protected ScopeConfigInterface $scopeConfig,
+        protected Json $json,
+        protected ProductMetadataInterface $metadata,
+        protected DateTime $dateTime,
+        protected ComponentRegistrarInterface $componentRegistrar,
+        protected FileDriver $fileDriver
     ) {
-        $this->storeManager = $storeManager;
-        $this->configDataCollectionFactory = $configDataCollectionFactory;
-        $this->scopeConfig = $scopeConfig;
-        $this->config = $config;
-        $this->json = $json;
-        $this->encryptor = $encryptor;
-        $this->metadata = $metadata;
-        $this->resourceConnection = $resourceConnection;
-        $this->scopeCodeResolver = $scopeCodeResolver;
-        $this->dateTime = $datetime;
     }
 
     /**
-     * @inheritDoc
+     * The given store view or the current one, or null when the shop has no stores yet.
+     *
+     * Configuration is read while setup:install is still creating the websites and stores. Asking
+     * the store manager a second time there is fatal: WebsiteRepository caches the empty result for
+     * the rest of the process, so the website setup:install creates moments later is never seen.
+     *
+     * @param int|null $storeId
+     * @return StoreInterface|null
      */
-    public function getStore(?int $storeId = null): StoreInterface
+    public function getStore(?int $storeId = null): ?StoreInterface
     {
         try {
-            if ($storeId) {
-                return $this->storeManager->getStore($storeId);
-            } else {
-                return $this->storeManager->getStore();
-            }
-        } catch (Exception $e) {
-            if ($store = $this->storeManager->getDefaultStoreView()) {
-                return $store;
-            }
+            return $storeId ? $this->storeManager->getStore($storeId) : $this->storeManager->getStore();
+        } catch (\Throwable $e) {
+            return null;
         }
-        $stores = $this->storeManager->getStores();
-        return reset($stores);
+    }
+
+    /**
+     * The store id to read configuration for, or null when no store exists.
+     *
+     * @return int|null
+     */
+    private function currentStoreId(): ?int
+    {
+        $store = $this->getStore();
+
+        return $store === null ? null : (int)$store->getId();
     }
 
     /**
@@ -142,27 +81,13 @@ class BaseConfigRepository
         ?int $storeId = null,
         ?string $scope = null
     ): string {
-        if (!$storeId) {
-            $storeId = (int)$this->getStore()->getId();
+        $storeId = $storeId ?: $this->currentStoreId();
+        if ($storeId === null) {
+            return (string)$this->scopeConfig->getValue($path, ScopeConfigInterface::SCOPE_TYPE_DEFAULT);
         }
-        $scope = $scope ?? ScopeInterface::SCOPE_STORE;
-        return (string)$this->scopeConfig->getValue($path, $scope, (int)$storeId);
-    }
 
-    /**
-     * Set Store data
-     *
-     * @param mixed $value
-     * @param string $key
-     * @param int|null $storeId
-     */
-    public function setConfigData($value, string $key, ?int $storeId = null): void
-    {
-        if ($storeId) {
-            $this->config->saveConfig($key, $value, 'stores', $storeId);
-        } else {
-            $this->config->saveConfig($key, $value, 'default', 0);
-        }
+        $scope = $scope ?? ScopeInterface::SCOPE_STORE;
+        return (string)$this->scopeConfig->getValue($path, $scope, $storeId);
     }
 
     /**
@@ -180,36 +105,12 @@ class BaseConfigRepository
         }
 
         try {
-            return $this->json->unserialize($value);
-        } catch (Exception $e) {
+            $result = $this->json->unserialize($value);
+        } catch (\Throwable $e) {
             return [];
         }
-    }
 
-    /**
-     * Return uncached store config data
-     *
-     * @param string $path
-     * @param int|null $storeId
-     * @return string
-     */
-    protected function getUncachedStoreValue(string $path, ?int $storeId = null): string
-    {
-        $collection = $this->configDataCollectionFactory->create()
-            ->addFieldToSelect('value')
-            ->addFieldToFilter('path', $path);
-
-        if ($storeId > 0) {
-            $collection->addFieldToFilter('scope_id', $storeId);
-            $collection->addFieldToFilter('scope', 'stores');
-        } else {
-            $collection->addFieldToFilter('scope_id', 0);
-            $collection->addFieldToFilter('scope', 'default');
-        }
-
-        $collection->getSelect()->limit(1);
-
-        return (string)$collection->getFirstItem()->getData('value');
+        return is_array($result) ? $result : [];
     }
 
     /**
@@ -223,8 +124,42 @@ class BaseConfigRepository
      */
     protected function isSetFlag(string $path, ?int $storeId = null, ?string $scope = null): bool
     {
-        $scope = $scope ?: ScopeInterface::SCOPE_STORE;
-        $storeId = $storeId ?: $this->getStore()->getId();
-        return $this->scopeConfig->isSetFlag($path, $scope, $storeId);
+        $storeId = $storeId ?: $this->currentStoreId();
+        if ($storeId === null) {
+            return $this->scopeConfig->isSetFlag($path, ScopeConfigInterface::SCOPE_TYPE_DEFAULT);
+        }
+
+        return $this->scopeConfig->isSetFlag($path, $scope ?: ScopeInterface::SCOPE_STORE, $storeId);
+    }
+
+    /**
+     * The module's own composer.json, read once per request.
+     *
+     * @return array
+     */
+    protected function getComposerData(): array
+    {
+        if ($this->composerData !== null) {
+            return $this->composerData;
+        }
+
+        $this->composerData = [];
+
+        $path = $this->componentRegistrar->getPath('module', ConfigRepositoryInterface::EXTENSION_CODE);
+        if (!$path) {
+            return $this->composerData;
+        }
+
+        try {
+            $filePath = $path . '/composer.json';
+            if ($this->fileDriver->isExists($filePath)) {
+                $data = $this->json->unserialize($this->fileDriver->fileGetContents($filePath));
+                $this->composerData = is_array($data) ? $data : [];
+            }
+        } catch (\Throwable $e) {
+            $this->composerData = [];
+        }
+
+        return $this->composerData;
     }
 }

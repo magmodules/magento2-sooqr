@@ -23,6 +23,7 @@
         </policy>
         <policy id="img-src">
             <values>
+                <value id="spotler" type="host">spotler.com</value>
                 <value id="sooqr" type="host">*.sooqr.com</value>
                 <value id="spotlersearch" type="host">*.spotlersearch.com</value>
             </values>

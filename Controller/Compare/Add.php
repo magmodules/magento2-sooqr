@@ -18,15 +18,18 @@ use Magento\Catalog\Model\ResourceModel\Product\Compare\Item\CollectionFactory;
 use Magento\Catalog\Model\Session as CatalogSession;
 use Magento\Catalog\ViewModel\Product\Checker\AddToCompareAvailability;
 use Magento\Customer\Model\Session as CustomerSession;
+use Magento\Customer\Model\ResourceModel\Visitor as VisitorResource;
 use Magento\Customer\Model\Visitor;
 use Magento\Framework\App\Action\Context;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\Data\Form\FormKey\Validator;
 use Magento\Framework\Escaper;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Session\Generic as SessionGeneric;
 use Magento\Framework\View\Result\PageFactory;
 use Magento\Store\Model\StoreManagerInterface;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
+use Magmodules\Sooqr\Service\Frontend\FormKeyCheck;
 
 /**
  * Add item to compare list action.
@@ -37,18 +40,6 @@ class Add extends Compare implements HttpGetActionInterface
      * @var AddToCompareAvailability
      */
     private $compareAvailability;
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-    /**
-     * @var Escaper
-     */
-    private $escaper;
-    /**
-     * @var CompareHelper
-     */
-    private $compareHelper;
 
     public function __construct(
         Context $context,
@@ -62,9 +53,12 @@ class Add extends Compare implements HttpGetActionInterface
         Validator $formKeyValidator,
         PageFactory $resultPageFactory,
         ProductRepositoryInterface $productRepository,
-        Escaper $escaper,
-        ConfigProvider $configProvider,
-        CompareHelper $compareHelper,
+        private readonly Escaper $escaper,
+        private readonly ConfigProvider $configProvider,
+        private readonly CompareHelper $compareHelper,
+        private readonly SessionGeneric $session,
+        private readonly VisitorResource $visitorResource,
+        private readonly FormKeyCheck $formKeyCheck,
         ?AddToCompareAvailability $compareAvailability = null
     ) {
         parent::__construct(
@@ -81,9 +75,6 @@ class Add extends Compare implements HttpGetActionInterface
             $productRepository
         );
 
-        $this->configProvider = $configProvider;
-        $this->escaper = $escaper;
-        $this->compareHelper = $compareHelper;
         $this->compareAvailability = $compareAvailability
             ?: $this->_objectManager->get(AddToCompareAvailability::class);
     }
@@ -100,6 +91,15 @@ class Add extends Compare implements HttpGetActionInterface
         if (!$this->configProvider->addToCompareController()) {
             $this->messageManager->addErrorMessage(__('Controller disabled in admin'));
             return $resultRedirect->setRefererOrBaseUrl();
+        }
+
+        if (!$this->formKeyCheck->isAllowed($this->getRequest(), 'compare')) {
+            $this->messageManager->addErrorMessage(__('Invalid Form Key. Please refresh the page.'));
+            return $resultRedirect->setRefererOrBaseUrl();
+        }
+
+        if ($productId && !$this->_customerSession->isLoggedIn()) {
+            $this->ensureVisitor();
         }
 
         if ($productId && ($this->_customerVisitor->getId() || $this->_customerSession->isLoggedIn())) {
@@ -128,5 +128,27 @@ class Add extends Compare implements HttpGetActionInterface
         }
 
         return $resultRedirect->setRefererOrBaseUrl();
+    }
+
+    /**
+     * Give a guest the visitor record the comparison is kept under.
+     *
+     * Magento creates that record on the first request that is not a GET, and this link is a GET:
+     * a guest who came straight from the search results had none, and the product was dropped
+     * without a word. This does what Visitor::initByRequest() does for a POST.
+     *
+     * @return void
+     * @throws Exception
+     */
+    private function ensureVisitor(): void
+    {
+        if ($this->_customerVisitor->getId()) {
+            return;
+        }
+
+        $this->_customerVisitor->setSessionId($this->session->getSessionId());
+        $this->visitorResource->save($this->_customerVisitor);
+        $this->_eventManager->dispatch('visitor_init', ['visitor' => $this->_customerVisitor]);
+        $this->session->setVisitorData($this->_customerVisitor->getData());
     }
 }

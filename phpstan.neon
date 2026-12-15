@@ -1,9 +1,52 @@
+includes:
+    - Test/vendor/bitexpert/phpstan-magento/extension.neon
+
 parameters:
-    level: 1
+    level: 8
     reportUnmatchedIgnoredErrors: false
+    # Magento's docblock types are often narrower than what the methods return (false, null); checks on them stay.
+    treatPhpDocTypesAsCertain: false
     ignoreErrors:
+        # Docblock completeness is not what level 8 is here for; argument and return types are.
+        - identifier: missingType.iterableValue
+        - identifier: missingType.parameter
+        - identifier: missingType.return
+        # Templates echo block getters whose types Magento does not declare; the escaper calls around them stay checked.
+        - identifier: echo.nonString
         - '#Variable \$block might not be defined.#'
         - '#Undefined variable: \$block#'
+        # PHPStan parses @SuppressWarnings as a type; Magento and PHPMD both write it this way.
+        - '#PHPDoc tag @SuppressWarnings has invalid value#'
+        # Magento returns these interfaces but always hands out the concrete class, whose extra methods the module relies on.
+        - '#Call to an undefined method Magento\\Store\\Api\\Data\\StoreInterface::#'
+        - '#Call to an undefined method Magento\\Framework\\App\\Config\\ValueInterface::#'
+        - '#Call to an undefined method Magento\\Catalog\\Api\\Data\\ProductAttributeInterface::#'
+        - '#Call to an undefined method Magento\\Framework\\View\\Element\\BlockInterface::#'
+        - '#Call to an undefined method Magento\\Framework\\App\\RequestInterface::#'
+        - '#Call to an undefined method Magento\\Store\\Api\\Data\\WebsiteInterface::#'
+        - '#Call to an undefined method Magento\\Cms\\Api\\Data\\PageInterface::#'
+        # getConnection() is documented as AdapterInterface|false, but a resource model throws
+        # rather than return false, so the false branch is unreachable.
+        - '#Cannot call method [a-zA-Z]+\(\) on Magento\\Framework\\DB\\Adapter\\AdapterInterface\|false#'
+        # Json::serialize() is json_encode(), which is exactly how a SimpleXMLElement is turned into
+        # an array; its documented parameter type is narrower, and json_encode() itself is one of
+        # the functions the Magento sniffs discourage.
+        - '#Json::serialize\(\) expects array\|bool\|float\|int\|string\|null, SimpleXMLElement given#'
+        # The debug and error loggers json-encode objects as well as arrays, which json_encode() does;
+        # Json::serialize() documents a narrower parameter type.
+        -
+            message: '#Json::serialize\(\) expects array\|bool\|float\|int\|string\|null, array(<mixed, mixed>)?\|object given#'
+            path: Logger/*
+        # formatDate() is documented as taking a DateTime, but its body reads a string date just as
+        # well; converting first would re-apply the store timezone to an already converted date.
+        - '#TimezoneInterface::formatDate\(\) expects DateTime\|null, string given#'
+        # A catch of \Exception around a Magento service call is a house guard: the declared @throws
+        # of those calls are not exhaustive, so a catch PHPStan calls dead is not safe to remove.
+        - identifier: catch.neverThrown
+        # Magento's collection and select docblocks are narrower than what the methods accept.
+        - '#::addFieldToFilter\(\) expects #'
+        - '#::addFieldToSelect\(\) expects #'
+        - '#Select::where\(\) expects array\|int\|string\|null, Magento\\Framework\\DB\\Select given#'
     fileExtensions:
         - php
         - phtml

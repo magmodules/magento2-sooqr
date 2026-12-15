@@ -7,132 +7,54 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\ProductData\AttributeCollector\Data;
 
-use Exception;
-use Magento\Catalog\Api\Data\ProductInterface;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\EntityManager\MetadataPool;
-use Magento\Framework\Module\Manager as ModuleManager;
-use Magento\Store\Api\WebsiteRepositoryInterface;
-use Magento\Store\Model\StoreManagerInterface;
-use Magmodules\Sooqr\Api\Log\RepositoryInterface as LogRepository;
+use Magento\Store\Api\Data\StoreInterface;
 
-/**
- * Service class for stock data
- */
-class Stock
+class Stock extends AbstractDataCollector
 {
 
-    public const REQUIRE = [
-        'entity_ids'
-    ];
+    private array $entityIds;
+    private StoreInterface $store;
 
-    /**
-     * @var ResourceConnection
-     */
-    private $resource;
-    /**
-     * @var array[]
-     */
-    private $entityIds;
-    /**
-     * @var ModuleManager
-     */
-    private $moduleManager;
-    /**
-     * @var StoreManagerInterface
-     */
-    private $storeManager;
-    /**
-     * @var WebsiteRepositoryInterface
-     */
-    private $websiteRepository;
-    /**
-     * @var LogRepository
-     */
-    private $logRepository;
-    /**
-     * @var string
-     */
-    private $linkField;
-
-    public function __construct(
-        ResourceConnection $resource,
-        ModuleManager $moduleManager,
-        StoreManagerInterface $storeManager,
-        WebsiteRepositoryInterface $websiteRepository,
-        LogRepository $logRepository,
-        MetadataPool $metadataPool
-    ) {
-        $this->resource = $resource;
-        $this->moduleManager = $moduleManager;
-        $this->storeManager = $storeManager;
-        $this->websiteRepository = $websiteRepository;
-        $this->logRepository = $logRepository;
-        $this->linkField = $metadataPool->getMetadata(ProductInterface::class)->getLinkField();
-    }
-
-    /**
-     * Get stock data
-     *
-     * @param array $productIds
-     * @param int $storeId
-     * @return array[]
-     */
-    public function execute(array $productIds = [], int $storeId = 0): array
+    public function execute(array $productIds, StoreInterface $store, bool $allChannels = false): array
     {
-        $this->setData('entity_ids', $productIds);
+        $this->store = $store;
+        $this->entityIds = $productIds;
+
         return ($this->isMsiEnabled())
-            ? $this->getMsiStock($storeId)
+            ? $this->getMsiStock($allChannels)
             : $this->getNoMsiStock();
     }
 
     /**
-     * @param string $type
-     * @param mixed $data
-     */
-    public function setData(string $type, $data)
-    {
-        if (!$data) {
-            return;
-        }
-        if ($type == 'entity_ids') {
-            $this->entityIds = $data;
-        }
-    }
-
-    /**
-     * Check is MSI enabled
+     * Get stock qty for specified products if MSI enabled.
      *
-     * @return bool
-     */
-    private function isMsiEnabled(): bool
-    {
-        return $this->moduleManager->isEnabled('Magento_Inventory');
-    }
-
-    /**
-     * Get stock qty for specified products if MSI enabled
+     * The top-level figures are those of the sales channel the store belongs to, which is the feed
+     * this run is building. With $allChannels the other channels are reported alongside, so a
+     * caller that sells the same catalogue through several websites can see all of them at once.
      *
-     * Structure of response
      * [product_id] => [
      *      qty
      *      is_in_stock
-     *      reserved
+     *      is_salable
+     *      availability
      *      salable_qty
-     *      ["msi"]=> [
-     *          channel => [
+     *      ["msi"] => [                     // only with $allChannels
+     *          stock_id => [
      *              qty
      *              availability
      *              is_salable
      *              salable_qty
+     *              own_channel              // true for the store's own channel
      *          ]
      *      ]
      * ]
      *
+     * @param bool $allChannels Also report every other sales channel under ["msi"].
      * @return array[]
      */
-    private function getMsiStock(int $storeId): array
+    private function getMsiStock(bool $allChannels = false): array
     {
+        $storeId = (int)$this->store->getId();
         $stockId = $this->getStockId($storeId);
         $stockData = $this->collectMsi($stockId);
         $reservations = $this->collectMsiReservations($stockId);
@@ -143,17 +65,87 @@ class Stock
                 continue;
             }
 
-            $quantity = (int)($value['quantity'] ?? 0);
-            $reservations = max($reservations[$value['product_id']] ?? 0, 0);
+            $quantity = $this->quantity($value['quantity'] ?? 0);
+            // Keep the reservations map intact: assigning the product's own figure back over it
+            // left every product after the first one reading an int offset, so only the first
+            // had its reservations subtracted and the rest published a salable_qty that was too
+            // high by exactly the reserved amount.
+            //
+            // Magento books a reservation for a placed order as a negative quantity, and derives
+            // the salable quantity by adding it. Clamping it at zero first and then subtracting
+            // threw every real reservation away, so salable_qty always came out equal to qty: a
+            // product with ten in stock and eight sold was published as ten.
+            $reserved = $this->quantity($reservations[$value['product_id']] ?? 0);
 
             $result[$value['product_id']]['qty'] = $quantity;
             $result[$value['product_id']]['is_salable'] = $value['is_salable'] ?? 0;
             $result[$value['product_id']]['availability'] = $value['is_salable'] ?? 0;
             $result[$value['product_id']]['is_in_stock'] = $value['is_salable'] ?? 0;
-            $result[$value['product_id']]['salable_qty'] = $quantity - $reservations;
+            $result[$value['product_id']]['salable_qty'] = $this->quantity(max($quantity + $reserved, 0));
+        }
+
+        if ($allChannels) {
+            $result = $this->addChannelStock($result, $stockId);
         }
 
         return $result;
+    }
+
+    /**
+     * Report every website sales channel per product, the store's own included.
+     *
+     * The top-level figures stay the ones of the channel this feed run is for; a caller that needs
+     * to know what the other channels hold reads them here, keyed by stock id, instead of the feed
+     * carrying a column per channel.
+     *
+     * @param array[] $result
+     * @param int $ownStockId
+     * @return array[]
+     */
+    private function addChannelStock(array $result, int $ownStockId): array
+    {
+        foreach ($this->getChannelStockIds() as $stockId) {
+            $reservations = $this->collectMsiReservations($stockId);
+            foreach ($this->collectMsi($stockId) as $value) {
+                $productId = $value['product_id'];
+                if (!array_key_exists($productId, $result)) {
+                    continue;
+                }
+
+                $quantity = $this->quantity($value['quantity'] ?? 0);
+                $reserved = $this->quantity($reservations[$productId] ?? 0);
+                $salable = $value['is_salable'] ?? 0;
+
+                $result[$productId]['msi'][$stockId] = [
+                    'qty' => $quantity,
+                    'availability' => $salable,
+                    'is_salable' => $salable,
+                    'salable_qty' => $this->quantity(max($quantity + $reserved, 0)),
+                    'own_channel' => $stockId === $ownStockId,
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Every stock a website sells from.
+     *
+     * @return array<int, int>
+     */
+    private function getChannelStockIds(): array
+    {
+        try {
+            $select = $this->resource->getConnection()->select()
+                ->from($this->resource->getTableName('inventory_stock_sales_channel'), ['stock_id'])
+                ->where('type = ?', 'website');
+
+            return array_map('intval', array_unique($this->resource->getConnection()->fetchCol($select)));
+        } catch (\Exception $exception) {
+            $this->logRepository->addErrorLog('MSI getChannelStockIds', $exception->getMessage());
+            return [];
+        }
     }
 
     /**
@@ -165,20 +157,15 @@ class Stock
     private function getStockId(int $storeId): int
     {
         try {
-            $store = $this->storeManager->getStore($storeId);
-            $website = $this->websiteRepository->getById($store->getWebsiteId());
+            $website = $this->websiteRepository->getById($this->store->getWebsiteId());
             $select = $this->resource->getConnection()->select()
                 ->from(
                     $this->resource->getTableName('inventory_stock_sales_channel'),
                     ['stock_id']
                 )
-                ->where(
-                    'type = ?',
-                    'website'
-                )->where(
-                    'code = ?',
-                    $website->getCode()
-                )->limit(1);
+                ->where('type = ?', 'website')
+                ->where('code = ?', $website->getCode())
+                ->limit(1);
             return (int)$this->resource->getConnection()->fetchOne($select);
         } catch (\Exception $exception) {
             $this->logRepository->addErrorLog('MSI getStockId', $exception->getMessage());
@@ -194,30 +181,61 @@ class Stock
      */
     private function collectMsi(int $stockId): array
     {
+        $connection = $this->resource->getConnection();
         $stockView = sprintf('inventory_stock_%s', (int)$stockId);
-        $select = $this->resource->getConnection()->select()
+
+        if ($this->tableExistsAndNotEmpty($stockView)) {
+            $select = $connection->select()
+                ->from(
+                    ['cpe' => $this->resource->getTableName('catalog_product_entity')],
+                    ['product_id' => 'entity_id', $this->linkField]
+                )
+                ->where('cpe.entity_id IN (?)', $this->entityIds)
+                ->joinLeft(
+                    ['inv_stock' => $this->resource->getTableName($stockView)],
+                    'cpe.sku = inv_stock.sku',
+                    ['quantity', 'is_salable']
+                );
+
+            return $connection->fetchAll($select);
+        }
+
+        // Fallback: sum quantity across all sources (legacy)
+        $select = $connection->select()
             ->from(
                 ['cpe' => $this->resource->getTableName('catalog_product_entity')],
-                ['product_id' => 'entity_id', $this->linkField]
-            )->where(
-                'cpe.entity_id IN (?)',
-                $this->entityIds
-            )->joinLeft(
-                ['inv_stock' => $this->resource->getTableName($stockView)],
-                "cpe.sku = inv_stock.sku",
-                ['inv_stock.quantity', 'inv_stock.is_salable']
-            );
+                ['product_id' => 'entity_id', $this->linkField, 'sku']
+            )
+            ->where('cpe.entity_id IN (?)', $this->entityIds)
+            ->joinLeft(
+                ['source_item' => $this->resource->getTableName('inventory_source_item')],
+                'cpe.sku = source_item.sku',
+                [
+                    'quantity' => new \Zend_Db_Expr('SUM(source_item.quantity)'),
+                    'is_salable' => new \Zend_Db_Expr('IF(SUM(source_item.quantity) > 0, 1, 0)')
+                ]
+            )
+            ->group('cpe.entity_id');
 
-        return $this->resource->getConnection()->fetchAll($select);
+        return $connection->fetchAll($select);
     }
 
     /**
+     * Collects reservation quantities for given products and stock ID.
+     *
      * @param int $stockId
-     * @return array
+     * @return array<int, float> Keyed by product_id
      */
     private function collectMsiReservations(int $stockId): array
     {
-        $select = $this->resource->getConnection()->select()
+        $reservationsTable = $this->resource->getTableName('inventory_reservation');
+
+        if (!$this->tableExistsAndNotEmpty($reservationsTable)) {
+            return [];
+        }
+
+        $connection = $this->resource->getConnection();
+        $select = $connection->select()
             ->from(
                 ['cpe' => $this->resource->getTableName('catalog_product_entity')],
                 ['product_id' => 'entity_id']
@@ -225,17 +243,16 @@ class Stock
                 'cpe.entity_id IN (?)',
                 $this->entityIds
             )->joinLeft(
-                ['inv_res' => $this->resource->getTableName('inventory_reservation')],
-                "inv_res.sku = cpe.sku AND inv_res.stock_id = {$stockId}",
+                ['inv_res' => $reservationsTable],
+                $connection->quoteInto('inv_res.sku = cpe.sku AND inv_res.stock_id = ?', $stockId),
                 ['reserved' => 'SUM(COALESCE(inv_res.quantity, 0))']
-            );
+            )->group('cpe.entity_id');
 
-        return $this->resource->getConnection()->fetchPairs($select);
+        return $connection->fetchPairs($select);
     }
 
     /**
      * Get stock qty for products without MSI
-     *
      * Structure of response
      * [product_id] => [
      *      qty
@@ -282,12 +299,12 @@ class Stock
 
         foreach ($values as $value) {
             $result[$value['product_id']] = [
-                'qty' => (int)$value['qty'],
+                'qty' => $this->quantity($value['qty']),
                 'is_in_stock' => (int)$value['stock_status'],
                 'availability' => (int)$value['stock_status'],
                 'manage_stock' => (int)$value['manage_stock'],
-                'qty_increments' => (int)$value['qty_increments'],
-                'min_sale_qty' => (int)$value['min_sale_qty']
+                'qty_increments' => $this->quantity($value['qty_increments']),
+                'min_sale_qty' => $this->quantity($value['min_sale_qty'])
             ];
         }
 
@@ -295,23 +312,18 @@ class Stock
     }
 
     /**
-     * @return string[]
+     * A stock quantity as Magento keeps it: a whole number for most products, a fraction for one
+     * sold by the metre or kilo ("Qty Uses Decimals"). An int cast turned 0.75 into 0, and the
+     * feed reported such a product out of stock while the shop sold it. A whole number stays an
+     * int, so a feed that writes it as JSON does not start printing 10.0.
+     *
+     * @param mixed $value
+     * @return int|float
      */
-    public function getRequiredParameters(): array
+    private function quantity($value)
     {
-        return self::REQUIRE;
-    }
+        $quantity = (float)$value;
 
-    /**
-     * @param string $type
-     */
-    public function resetData(string $type = 'all')
-    {
-        if ($type == 'all') {
-            unset($this->entityIds);
-        }
-        if ($type == 'entity_ids') {
-            unset($this->entityIds);
-        }
+        return $quantity === floor($quantity) ? (int)$quantity : $quantity;
     }
 }

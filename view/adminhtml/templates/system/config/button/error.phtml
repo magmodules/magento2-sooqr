@@ -1,0 +1,23 @@
+<?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+/** @var Magmodules\Sooqr\Block\Adminhtml\System\Config\Button\ErrorCheck $block */
+/** @var Magento\Framework\Escaper $escaper */
+?>
+<div id="mm-ui-result_error-modal"
+     data-mm-ui-endpoind-url="<?= $escaper->escapeUrl($block->getErrorCheckUrl()) ?>">
+    <div id="mm-ui-result_error">
+        <div class="result"></div>
+    </div>
+</div>
+
+<button type="button" id="mm-ui-button_error" class="mm-acc-btn mm-acc-btn--outline">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path stroke-linecap="round" stroke-linejoin="round"
+            d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"/>
+    </svg>
+    <span><?= $escaper->escapeHtml(__('Error Log')) ?></span>
+</button>

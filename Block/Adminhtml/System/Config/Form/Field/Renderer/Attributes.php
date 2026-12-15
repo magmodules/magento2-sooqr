@@ -16,30 +16,17 @@ use Magmodules\Sooqr\Model\Config\Source\Attributes as AttributesSource;
  */
 class Attributes extends Select
 {
-
     /**
      * @var array
      */
     private $attribute = [];
-    /**
-     * @var AttributesSource
-     */
-    private $attributes;
 
-    /**
-     * Attributes constructor.
-     *
-     * @param Context $context
-     * @param AttributesSource $attributes
-     * @param array $data
-     */
     public function __construct(
         Context $context,
-        AttributesSource $attributes,
+        private readonly AttributesSource $attributes,
         array $data = []
     ) {
         parent::__construct($context, $data);
-        $this->attributes = $attributes;
     }
 
     /**

@@ -8,7 +8,6 @@ declare(strict_types=1);
 namespace Magmodules\Sooqr\ViewModel;
 
 use Magento\Framework\Locale\Resolver;
-use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Framework\View\Element\Block\ArgumentInterface;
 use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
 
@@ -17,37 +16,14 @@ use Magmodules\Sooqr\Api\Config\RepositoryInterface as ConfigProvider;
  */
 class Search implements ArgumentInterface
 {
-
     public const SOOQR_SCRIPT_URL = 'static.spotlersearch.com/sooqr.js';
     public const SOOQR_CUSTOM_SCRIPT_URL = 'static.spotlersearch.com/custom/%s/snippet.js';
     public const SOOQR_INSIGHTS_URL = 'spotlersearchanalytics.com/insights.js';
 
-    /**
-     * @var ConfigProvider
-     */
-    private $configProvider;
-    /**
-     * @var Resolver
-     */
-    private $localeResolver;
-    /**
-     * @var Json
-     */
-    private $json;
-
-    /**
-     * @param ConfigProvider $configProvider
-     * @param Json $json
-     * @param Resolver $localeResolver
-     */
     public function __construct(
-        ConfigProvider $configProvider,
-        Resolver $localeResolver,
-        Json $json
+        private readonly ConfigProvider $configProvider,
+        private readonly Resolver $localeResolver
     ) {
-        $this->localeResolver = $localeResolver;
-        $this->configProvider = $configProvider;
-        $this->json = $json;
     }
 
     /**
@@ -89,7 +65,9 @@ class Search implements ArgumentInterface
         }
 
         $options += $this->getCustomJs();
-        return $this->json->serialize($options);
+        // Printed inside a <script>: a value carrying "</script>" or "<!--" must not reach the page as
+        // markup, whoever set it in the configuration.
+        return (string)json_encode($options, JSON_HEX_TAG | JSON_HEX_AMP | JSON_THROW_ON_ERROR);
     }
 
     /**

@@ -12,17 +12,13 @@
         <column name="products" xsi:type="smallint" padding="2" nullable="false" identity="false" unsigned="true" default="0" comment="Products generated (1/0)"/>
         <column name="cms_pages" xsi:type="smallint" padding="2" nullable="false" identity="false" default="0" comment="CMS pages generated (1/0)"/>
         <column name="categories" xsi:type="smallint" padding="2" nullable="false" identity="false" unsigned="true" default="0" comment="Categories generated (1/0)"/>
-        <column name="execution_time" xsi:type="smallint" padding="5" nullable="false" identity="false" unsigned="true" comment="Store ID"/>
+        <column name="execution_time" xsi:type="smallint" padding="5" nullable="false" identity="false" unsigned="true" comment="Execution Time"/>
         <column name="executed_by" xsi:type="smallint" padding="2" nullable="false" identity="false" unsigned="true" comment="Executed By"/>
         <column name="filename" xsi:type="varchar" length="255" nullable="true" comment="Filename"/>
-        <column name="webhook_url" xsi:type="varchar" length="255" nullable="true" comment="Filename"/>
-        <column name="response" xsi:type="varchar" length="255" nullable="false" comment="Response"/>
-        <column name="sent_to_platform" xsi:type="smallint" padding="2" nullable="false" identity="false" unsigned="true" comment="Is data was sent to platform"/>
         <column name="type" xsi:type="smallint" padding="2" nullable="false" identity="false" unsigned="true" comment="Type"/>
         <column name="started_at" xsi:type="timestamp" on_update="false" comment="Started At"/>
         <column name="created_at" xsi:type="timestamp" on_update="false" default="CURRENT_TIMESTAMP" comment="Created At"/>
         <column name="finished_at" xsi:type="timestamp" on_update="false" comment="Finished At"/>
-        <column name="downloaded_at" xsi:type="timestamp" on_update="false" comment="Downloaded At"/>
         <constraint referenceId="PRIMARY" xsi:type="primary">
             <column name="entity_id"/>
         </constraint>

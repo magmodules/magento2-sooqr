@@ -7,84 +7,27 @@ declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Service\ProductData\AttributeCollector\Data;
 
-use Exception;
-use Magento\Catalog\Api\Data\ProductInterface;
-use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\EntityManager\MetadataPool;
-use Magento\Framework\UrlInterface;
-use Magento\Store\Api\StoreRepositoryInterface;
+use Magento\Store\Api\Data\StoreInterface;
 
-class Image
+class Image extends AbstractDataCollector
 {
 
-    public const REQUIRE = ['entity_ids', 'store_id'];
-
-    private ResourceConnection $resource;
-    private StoreRepositoryInterface $storeRepository;
-
     private array $entityIds;
-    private int $storeId;
+    private array $productIds;
     private bool $includeHidden;
-    private ?string $mediaUrl = null;
-    private string $linkField;
+    private StoreInterface $store;
 
-    public function __construct(
-        ResourceConnection $resource,
-        StoreRepositoryInterface $storeRepository,
-        MetadataPool $metadataPool
-    ) {
-        $this->resource = $resource;
-        $this->storeRepository = $storeRepository;
-        $this->linkField = $metadataPool->getMetadata(ProductInterface::class)->getLinkField();
-    }
-
-    /**
-     * Get array of all product images with types
-     *
-     * Structure of response
-     * [product_id] = [path1, path2, ..., pathN]
-     *
-     * @param array[] $entityIds array of product IDs
-     * @param int $storeId store ID
-     * @param bool $includeHidden collect hidden images
-     * @return array[]
-     */
-    public function execute(array $entityIds = [], int $storeId = 0, bool $includeHidden = false): array
+    public function execute(array $entityIds, StoreInterface $store, bool $includeHidden, array $productIds): array
     {
-        $this->setData('entity_ids', $entityIds);
-        $this->setData('store_id', $storeId);
-        $this->setData('include_hidden', $includeHidden);
+        $this->entityIds = $entityIds;
+        $this->store = $store;
+        $this->includeHidden = $includeHidden;
+        $this->productIds = $productIds;
 
-        $combinedData = $this->combineData(
+        return $this->combineData(
             $this->collectImages(),
             $this->collectTypes()
         );
-
-        $this->setData('media_url', null);
-
-        return $combinedData;
-    }
-
-    /**
-     * @param string $type
-     * @param mixed $data
-     */
-    public function setData(string $type, $data)
-    {
-        switch ($type) {
-            case 'entity_ids':
-                $this->entityIds = $data;
-                break;
-            case 'store_id':
-                $this->storeId = $data;
-                break;
-            case 'include_hidden':
-                $this->includeHidden = $data;
-                break;
-            case 'media_url':
-                $this->mediaUrl = $data;
-                break;
-        }
     }
 
     /**
@@ -109,7 +52,7 @@ class Image
                 'mg.value_id = mgv.value_id',
                 ['entity_id' => $this->linkField, 'store_id', 'position']
             )
-            ->where('mgv.store_id IN (?)', [0, $this->storeId])
+            ->where('mgv.store_id IN (?)', [0, (int)$this->store->getId()])
             ->where('mgv.' . $this->linkField . ' IN (?)', $this->entityIds);
 
         if (!$this->includeHidden) {
@@ -129,6 +72,7 @@ class Image
         if (empty($this->entityIds)) {
             return [];
         }
+
         $connection = $this->resource->getConnection();
         $eavTable = $this->resource->getTableName('eav_attribute');
         $cpevTable = $this->resource->getTableName('catalog_product_entity_varchar');
@@ -144,7 +88,7 @@ class Image
                 $fields
             )
             ->where('ea.frontend_input = ?', 'media_image')
-            ->where('cpev.store_id IN (?)', [0, $this->storeId])
+            ->where('cpev.store_id IN (?)', [0, (int)$this->store->getId()])
             ->where('cpev.' . $this->linkField . ' IN (?)', $this->entityIds);
 
         $data = [];
@@ -167,15 +111,20 @@ class Image
         $result = [];
 
         foreach ($imagesData as $imageData) {
-            $entityId = $imageData['entity_id'];
-            $storeId = $imageData['store_id'];
-            $position = $imageData['position'];
+            $rowId = $imageData['entity_id'];
+            $productId = $this->productIds[$rowId] ?? null;
+            if ($productId === null) {
+                continue;
+            }
+
+            $storeId = (int)$imageData['store_id'];
+            $position = (int)$imageData['position'];
             $imageValue = $imageData['value'];
 
-            $result[$entityId][$storeId][] = [
-                'file' => $this->getMediaUrl('catalog/product' . $imageValue),
+            $result[$productId][$storeId][] = [
+                'file' => $this->getMediaUrl($this->store, $imageValue),
                 'position' => $position,
-                'types' => $typesData[$entityId][$imageValue][$storeId] ?? []
+                'types' => $typesData[$rowId][$imageValue][$storeId] ?? []
             ];
         }
 
@@ -189,54 +138,5 @@ class Image
         }
 
         return $result;
-    }
-    /**
-     * @param string $path
-     * @return string
-     */
-    private function getMediaUrl(string $path): string
-    {
-        if ($this->mediaUrl == null) {
-            try {
-                $this->mediaUrl = $this->storeRepository
-                    ->getById((int)$this->storeId)
-                    ->getBaseUrl(UrlInterface::URL_TYPE_MEDIA);
-            } catch (Exception $exception) {
-                $this->mediaUrl = '';
-            }
-        }
-
-        return $this->mediaUrl . $path;
-    }
-
-    /**
-     * @return string[]
-     */
-    public function getRequiredParameters(): array
-    {
-        return self::REQUIRE;
-    }
-
-    /**
-     * @param string $type
-     */
-    public function resetData($type = 'all')
-    {
-        if ($type == 'all') {
-            unset($this->entityIds);
-            unset($this->storeId);
-            unset($this->includeHidden);
-        }
-        switch ($type) {
-            case 'entity_ids':
-                unset($this->entityIds);
-                break;
-            case 'store_id':
-                unset($this->storeId);
-                break;
-            case 'include_hidden':
-                unset($this->includeHidden);
-                break;
-        }
     }
 }

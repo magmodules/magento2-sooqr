@@ -23,41 +23,12 @@ use Magmodules\Sooqr\Api\Feed\RepositoryInterface;
  */
 class Repository implements RepositoryInterface
 {
-
-    /**
-     * @var SearchResultsInterfaceFactory
-     */
-    private $searchResultFactory;
-    /**
-     * @var CollectionFactory
-     */
-    private $collectionFactory;
-    /**
-     * @var DataInterfaceFactory
-     */
-    private $dataFactory;
-    /**
-     * @var ResourceModel
-     */
-    private $resource;
-
-    /**
-     * Repository constructor.
-     * @param SearchResultsInterfaceFactory $searchResultFactory
-     * @param CollectionFactory $collectionFactory
-     * @param ResourceModel $resource
-     * @param DataInterfaceFactory $dataFactory
-     */
     public function __construct(
-        SearchResultsInterfaceFactory $searchResultFactory,
-        CollectionFactory $collectionFactory,
-        ResourceModel $resource,
-        DataInterfaceFactory $dataFactory
+        private readonly SearchResultsInterfaceFactory $searchResultFactory,
+        private readonly CollectionFactory $collectionFactory,
+        private readonly ResourceModel $resource,
+        private readonly DataInterfaceFactory $dataFactory
     ) {
-        $this->searchResultFactory = $searchResultFactory;
-        $this->collectionFactory = $collectionFactory;
-        $this->resource = $resource;
-        $this->dataFactory = $dataFactory;
     }
 
     /**
@@ -65,11 +36,13 @@ class Repository implements RepositoryInterface
      */
     public function getList(SearchCriteriaInterface $searchCriteria): SearchResultsInterface
     {
-        /* @var Collection $collection */
         $collection = $this->collectionFactory->create();
+        /** @var DataInterface[] $items */
+        $items = $collection->getItems();
+
         return $this->searchResultFactory->create()
             ->setSearchCriteria($searchCriteria)
-            ->setItems($collection->getItems())
+            ->setItems($items)
             ->setTotalCount($collection->getSize());
     }
 
@@ -102,8 +75,11 @@ class Repository implements RepositoryInterface
             $exceptionMsg = self::NO_SUCH_ENTITY_EXCEPTION;
             throw new NoSuchEntityException(__($exceptionMsg, $entityId));
         }
-        return $this->dataFactory->create()
-            ->load($entityId);
+        /** @var DataModel $feed */
+        $feed = $this->dataFactory->create();
+        $this->resource->load($feed, $entityId);
+
+        return $feed;
     }
 
     /**
@@ -112,8 +88,11 @@ class Repository implements RepositoryInterface
     public function delete(DataInterface $entity): bool
     {
         try {
+            if (!$entity instanceof DataModel) {
+                throw new \InvalidArgumentException('The feed is not a model this repository can delete.');
+            }
             $this->resource->delete($entity);
-        } catch (\Exception $exception) {
+        } catch (\Throwable $exception) {
             $exceptionMsg = self::COULD_NOT_DELETE_EXCEPTION;
             throw new CouldNotDeleteException(__(
                 $exceptionMsg,
@@ -130,8 +109,11 @@ class Repository implements RepositoryInterface
         DataInterface $entity
     ): DataInterface {
         try {
+            if (!$entity instanceof DataModel) {
+                throw new \InvalidArgumentException('The feed is not a model this repository can save.');
+            }
             $this->resource->save($entity);
-        } catch (\Exception $exception) {
+        } catch (\Throwable $exception) {
             $exceptionMsg = self::COULD_NOT_SAVE_EXCEPTION;
             throw new CouldNotSaveException(__(
                 $exceptionMsg,

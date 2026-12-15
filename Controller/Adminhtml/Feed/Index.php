@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magmodules\Sooqr\Controller\Adminhtml\Feed;
 
 use Magento\Backend\App\Action;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\View\Result\PageFactory;
 
@@ -16,9 +17,8 @@ use Magento\Framework\View\Result\PageFactory;
  *
  * Index controller for Customer page
  */
-class Index extends Action
+class Index extends Action implements HttpGetActionInterface
 {
-
     /**
      * Authorization level of a basic admin session
      *
@@ -26,22 +26,10 @@ class Index extends Action
      */
     public const ADMIN_RESOURCE = 'Magmodules_Sooqr::feed';
 
-    /**
-     * @var PageFactory
-     */
-    protected $resultPageFactory;
-
-    /**
-     * Constructor
-     *
-     * @param Action\Context $context
-     * @param PageFactory $resultPageFactory
-     */
     public function __construct(
         Action\Context $context,
-        PageFactory $resultPageFactory
+        private readonly PageFactory $resultPageFactory
     ) {
-        $this->resultPageFactory = $resultPageFactory;
         parent::__construct($context);
     }
 

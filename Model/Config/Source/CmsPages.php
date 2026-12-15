@@ -3,6 +3,7 @@
  * Copyright © Magmodules.eu. All rights reserved.
  * See COPYING.txt for license details.
  */
+declare(strict_types=1);
 
 namespace Magmodules\Sooqr\Model\Config\Source;
 
@@ -18,35 +19,11 @@ use Magento\Framework\Exception\LocalizedException;
  */
 class CmsPages implements OptionSourceInterface
 {
-
-    /**
-     * @var Http
-     */
-    private $request;
-    /**
-     * @var PageRepositoryInterface
-     */
-    private $pageRepository;
-    /**
-     * @var SearchCriteriaBuilder
-     */
-    private $searchCriteriaBuilder;
-
-    /**
-     * CmsPages constructor.
-     *
-     * @param Http $request
-     * @param PageRepositoryInterface $pageRepository
-     * @param SearchCriteriaBuilder $searchCriteriaBuilder
-     */
     public function __construct(
-        Http $request,
-        PageRepositoryInterface $pageRepository,
-        SearchCriteriaBuilder $searchCriteriaBuilder
+        private readonly Http $request,
+        private readonly PageRepositoryInterface $pageRepository,
+        private readonly SearchCriteriaBuilder $searchCriteriaBuilder
     ) {
-        $this->request = $request;
-        $this->pageRepository = $pageRepository;
-        $this->searchCriteriaBuilder = $searchCriteriaBuilder;
     }
 
     /**

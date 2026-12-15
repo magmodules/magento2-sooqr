@@ -1,0 +1,23 @@
+<?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+/** @var Magmodules\Sooqr\Block\Adminhtml\System\Config\Button\CheckButtonWrapper $block */
+/** @var Magento\Framework\Escaper $escaper */
+
+use Magmodules\Sooqr\Block\Adminhtml\System\Config\Button\DebugCheck;
+use Magmodules\Sooqr\Block\Adminhtml\System\Config\Button\ErrorCheck;
+
+?>
+<div class="mm-ui-debug-button-wrapper">
+    <?= $block->getLayout()
+        ->createBlock(DebugCheck::class)
+        ->setData('admin_route', $block->getAdminRoute())
+        ->toHtml(); ?>
+    <?= $block->getLayout()
+        ->createBlock(ErrorCheck::class)
+        ->setData('admin_route', $block->getAdminRoute())
+        ->toHtml(); ?>
+</div>

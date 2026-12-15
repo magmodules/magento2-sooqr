@@ -28,4 +28,25 @@ class Header extends Field
         $element->addClass('sooqr');
         return $this->toHtml();
     }
+
+    /**
+     * Whether this admin may run the self-test: its endpoint sits behind the general section, and
+     * the header is shown on every section.
+     *
+     * @return bool
+     */
+    public function canRunSelftest(): bool
+    {
+        return $this->_authorization->isAllowed('Magmodules_Sooqr::config_sooqr_general');
+    }
+
+    /**
+     * URL for the self-test AJAX endpoint
+     *
+     * @return string
+     */
+    public function getSelftestUrl(): string
+    {
+        return $this->getUrl('sooqr/selftest/index');
+    }
 }

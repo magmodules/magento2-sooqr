@@ -1,67 +1,25 @@
 <?php
+/**
+ * Copyright © Magmodules.eu. All rights reserved.
+ * See COPYING.txt for license details.
+ */
 
 use Magento\Framework\View\Element\Template;
-use Magento\Framework\View\Helper\SecureHtmlRenderer;
 use Magmodules\Sooqr\ViewModel\Search;
-use Magento\Framework\Escaper;
 
 /**
+ * The search snippet with the Ajax add to cart of the search results, on Luma.
+ *
  * @var Template $block
  * @var Search $viewModel
- * @var SecureHtmlRenderer $secureRenderer
- * @var Escaper $escaper
  */
 $viewModel = $block->getData('view_model');
 
 if (!$viewModel->isSearchEnabled()) {
     return;
 }
-
-if ($viewModel->getLoaderType() == 'custom'):
-    $scriptString = '
-    (function() {
-        var ws = document.createElement(\'script\'); ws.type = \'text/javascript\'; ws.async = true;
-        ws.src = (\'https:\' === document.location.protocol ? \'https://\' : \'http://\')
-        + \'' . $escaper->escapeUrl($viewModel->getSooqrScriptUri()) . '\';
-        var s = document.getElementsByTagName(\'script\')[0]; s.parentNode.insertBefore(ws, s);
-    })();';
-else:
-    $scriptString = '
-    var _wssq = _wssq || [];
-    _wssq.push([\'_load\', {\'suggest\': ' . /* @noEscape */ $viewModel->getSooqrOptions() . '}]);
-    _wssq.push([\'suggest._setPosition\', \'screen-middle\']);
-    _wssq.push([\'suggest._setLocale\', \'' . $escaper->escapeHtml($viewModel->getSooqrLanguage()) .'\']);';
-
-    if ($viewModel->isTrackingEnabled()):
-        $scriptString .= '
-        (function() {
-            var ws = document.createElement(\'script\'); ws.type = \'text/javascript\'; ws.async = true;
-            ws.src = (\'https:\' == document.location.protocol ? \'https://\' : \'http://\')
-            + \'' . $escaper->escapeUrl($viewModel->getSooqrInsightsUri()) . '\';
-            var s = document.getElementsByTagName(\'script\')[0]; s.parentNode.insertBefore(ws, s);
-        })();';
-    endif;
-
-    $scriptString .= '
-    (function () {
-        var ws = document.createElement(\'script\');
-        ws.type = \'text/javascript\';
-        ws.async = true;
-        ws.src = (\'https:\' === document.location.protocol ? \'https://\' : \'http://\')
-        + \'' . $escaper->escapeUrl($viewModel->getSooqrScriptUri()) . '\';
-        var s = document.getElementsByTagName(\'script\')[0];
-        s.parentNode.insertBefore(ws, s);
-    })();';
-endif;
-
-// @phpstan-ignore-next-line
-if (isset($secureRenderer)) {
-    // phpcs:ignore
-    echo /* @noEscape */ $secureRenderer->renderTag('script', [], $scriptString, false);
-} else {
-    echo /* @noEscape */ '<script>' . $scriptString . '</script>';
-}
 ?>
+<?= /* @noEscape */ $block->fetchView((string)$block->getTemplateFile('Magmodules_Sooqr::search/snippet.phtml')) ?>
 
 <?php if ($viewModel->isAjaxAddToCartEnabled()): ?>
     <script type="text/x-magento-init">
